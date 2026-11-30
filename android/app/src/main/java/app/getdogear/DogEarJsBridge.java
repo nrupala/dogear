@@ -17,6 +17,9 @@ import android.webkit.JavascriptInterface;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.File;
+import java.io.FileInputStream;
+
 import java.lang.ref.WeakReference;
 import java.util.List;
 
@@ -89,6 +92,42 @@ public class DogEarJsBridge {
                 } catch (Exception ignored) {}
             }
         });
+    }
+
+    // ------------------------------------------------------------------
+    // Crash record (Build 16, Ship-Evidence Standard)
+    // ------------------------------------------------------------------
+
+    /** The failure record the Application's crash handler wrote
+     *  before the process died, or "" when there is none. The page
+     *  takes it in on the next launch (evidence.js) and clears it
+     *  here, so each record is taken exactly once. */
+    @JavascriptInterface
+    public String getCrashRecord() {
+        try {
+            File f = new File(appContext.getFilesDir(),
+                    Application.CRASH_RECORD_FILE);
+            if (!f.exists() || f.length() == 0) return "";
+            FileInputStream in = new FileInputStream(f);
+            try {
+                byte[] buf = new byte[(int) Math.min(f.length(), 16384)];
+                int n = in.read(buf);
+                if (n <= 0) return "";
+                return new String(buf, 0, n, "UTF-8");
+            } finally {
+                in.close();
+            }
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    @JavascriptInterface
+    public void clearCrashRecord() {
+        try {
+            new File(appContext.getFilesDir(),
+                    Application.CRASH_RECORD_FILE).delete();
+        } catch (Exception ignored) {}
     }
 
     // ------------------------------------------------------------------

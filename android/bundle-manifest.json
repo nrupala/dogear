@@ -1,7 +1,7 @@
 {
   "worker": "dogear-app",
-  "worker_sha256": "0cd879b07cc35d6af8182dbb3689f10dd0b5f7bb9c6bf9d6136deda57529d4ef",
-  "shell_cache": "dogear-app-shell-e8e5e10cc205",
+  "worker_sha256": "877318062a6b245274a00ec3c8de6e4a85ab518b8cd56b62b9726a3a5bb2b95a",
+  "shell_cache": "dogear-app-shell-5187c71dbc63",
   "web_version": "1.7.0",
   "variant": "routes-only",
   "entries": [
@@ -9,8 +9,8 @@
       "route": "/",
       "asset": "index.html",
       "type": "text/html; charset=utf-8",
-      "bytes": 26770,
-      "sha256": "c35b17b3b05dc3f8398d7db1065a3e24b287b6551b40e3505715f8b9a32b378a",
+      "bytes": 28516,
+      "sha256": "03cc8b9aa5b573d87ccf1b459ffddbb291aae90905ae732bb0408cc1e175523d",
       "source": "src/index.html"
     },
     {
@@ -25,16 +25,16 @@
       "route": "/app.css",
       "asset": "app.css",
       "type": "text/css; charset=utf-8",
-      "bytes": 8803,
-      "sha256": "2049b9e9ad93cefd86712ad8bc5c899e39764b6d27933334c98ab92641bb8a05",
+      "bytes": 9150,
+      "sha256": "aaca908f4ee9f756805e62aeb522eec3744c96aea8f3be06df29ce55f954e706",
       "source": "src/app.css"
     },
     {
       "route": "/app.js",
       "asset": "app.js",
       "type": "text/javascript; charset=utf-8",
-      "bytes": 237763,
-      "sha256": "064a01a581fd7fc364f46a7a3eb6c2f6383e88812c9a5dc9c53f2df8c798c156",
+      "bytes": 240498,
+      "sha256": "cd2d541b2556e971601d924b8f91b702eecc2e54f435adb686dc73751db183e4",
       "source": "src/app.js"
     },
     {
@@ -52,6 +52,22 @@
       "bytes": 4823,
       "sha256": "e3c3363a10c161f80d193872ee3f172ee48392d2c9328d2f214c7b6c24d6e1ea",
       "source": "src/config.js"
+    },
+    {
+      "route": "/evidence.js",
+      "asset": "evidence.js",
+      "type": "text/javascript; charset=utf-8",
+      "bytes": 8813,
+      "sha256": "be5d80e54c142ade42c943fcea68235616d61cc85c79c10ab5b81404eff52c92",
+      "source": "src/evidence.js"
+    },
+    {
+      "route": "/help",
+      "asset": "help",
+      "type": "text/html; charset=utf-8",
+      "bytes": 4222,
+      "sha256": "df45d41d9ecb88710d98f52cb2e4fa06541cbe32251c25f193890793741f3b82",
+      "source": "src/help.html"
     },
     {
       "route": "/icons/apple-touch-icon.png",
@@ -193,8 +209,8 @@
       "route": "/sw.js",
       "asset": "sw.js",
       "type": "text/javascript; charset=utf-8",
-      "bytes": 4405,
-      "sha256": "9a7b5fe94dc96c6b622757dea6c1900c8788b59da456ef4f426f19cbf2490318",
+      "bytes": 4434,
+      "sha256": "73eb1abd623b0f555563f983461ea79e33c878482b25a086bfa1e9901e806880",
       "source": "src/sw.js"
     },
     {
@@ -265,10 +281,10 @@
       "route": "/voicepack.js",
       "asset": "voicepack.js",
       "type": "text/javascript; charset=utf-8",
-      "bytes": 46723,
-      "sha256": "9e0d31dd332c35ad8b0a9f00c9c1813ad76fd1cd22232d924eee670709035315",
+      "bytes": 50506,
+      "sha256": "e1eac875f7f1042ff8a6ff0d8841bc4343ad0eb5f303cc6f846fb89cbc86ceca",
       "source": "src/voicepack.js"
     }
   ],
-  "total_bytes": 3056989
+  "total_bytes": 3078664
 }
