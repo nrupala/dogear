@@ -7,14 +7,23 @@ const fs = require('fs');
 const src = fs.readFileSync(__dirname + '/reader/dogear.js', 'utf8');
 
 let failures = 0;
+/** Record one smoke assertion: log ok or FAIL for it and count the failures. */
 function ok(cond, name) {
   if (cond) console.log('  ok:', name);
   else { failures++; console.log('  FAIL:', name); }
 }
 
 // ---- text nodes / elements ----
+/** Create a stub DOM text node carrying the given value. */
 function textNode(v) { return { nodeType: 3, nodeValue: v, parentNode: null, parentElement: null }; }
 let elOrd = 0;
+/**
+ * Create a stub DOM element with the given tag, text and class.
+ *
+ * The stub carries the classList, closest, querySelector(All) and
+ * child-mutation behaviour the reader under test exercises, over a
+ * fixed fixture of paragraphs and spans.
+ */
 function makeEl(tag, text, cls) {
   const el = {
     tag, className: cls || '', textContent: text, _ord: elOrd++,
@@ -66,6 +75,7 @@ const spans = [];
 const p1 = makeEl('p', 'First sentence here. Second sentence follows!');
 const p2 = makeEl('p', 'A much longer paragraph with several sentences. It keeps going. And going. Done.');
 // seed text nodes
+/** Create a text node holding the value and link the given element as its parent and parent element. */
 function seedText(el, v) {
   const tn = textNode(v);
   tn.parentNode = el; tn.parentElement = el;

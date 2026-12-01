@@ -107,6 +107,7 @@ PACK_TYPES = {
 
 
 def sha256(b: bytes) -> str:
+    """Return the SHA-256 hex digest of the given bytes."""
     return hashlib.sha256(b).hexdigest()
 
 
@@ -120,6 +121,7 @@ def asset_rel(route: str) -> str:
 
 
 def reader_dir(app: pathlib.Path) -> pathlib.Path:
+    """Return the app's single vendored reader-core pin directory, aborting when the tree does not carry exactly one pin."""
     pins = sorted((app / "vendor").glob("reader-core-*"))
     if len(pins) != 1:
         raise SystemExit("expected exactly one vendored reader-core pin")
@@ -127,6 +129,7 @@ def reader_dir(app: pathlib.Path) -> pathlib.Path:
 
 
 def read_source(app: pathlib.Path, src: str) -> bytes:
+    """Read one bundle source as bytes, resolving a VENDOR_READER/ prefix into the pinned reader-core directory and any other path relative to the app tree."""
     if src.startswith("VENDOR_READER/"):
         return (reader_dir(app) / src.split("/", 1)[1]).read_bytes()
     return (app / src).read_bytes()
@@ -158,6 +161,13 @@ def read_served(app: pathlib.Path, src: str, shell_cache: str | None) -> bytes:
 
 
 def write_manifest(app: pathlib.Path, routes_only: bool = False) -> dict:
+    """Build the bundle manifest for an app tree, cross-checked against the deployed dist manifest.
+
+    Every route entry is hashed from the bytes the worker serves and
+    any drift against dist aborts the run; the full variant also
+    appends the generated pack manifest and every pinned v1 pack
+    file, each hash-verified against its pin. Returns the manifest.
+    """
     dist = json.loads((app / "dist" / "build-manifest.json").read_text())
     dist_assets = dist["assets"]
     entries = []
@@ -209,6 +219,7 @@ def write_manifest(app: pathlib.Path, routes_only: bool = False) -> dict:
 
 
 def fetch_live(base: str, route: str) -> bytes:
+    """Fetch one route from a live base URL and return the response bytes."""
     req = urllib.request.Request(base.rstrip("/") + route,
                                  headers={"User-Agent": "dogear-bundle/1.0"})
     with urllib.request.urlopen(req, timeout=120) as r:
@@ -217,6 +228,13 @@ def fetch_live(base: str, route: str) -> bytes:
 
 def stage(manifest: dict, out: pathlib.Path, app: pathlib.Path | None,
           live: str | None) -> None:
+    """Write every manifest entry into the output tree, verified.
+
+    Entry bytes come from the live site when a base URL is given and
+    from the app tree otherwise (restamping the service worker when
+    its stamped form is what the manifest pins); any entry whose size
+    or hash differs from the manifest aborts the run.
+    """
     total = 0
     for e in manifest["entries"]:
         if live:
@@ -252,6 +270,12 @@ def stage(manifest: dict, out: pathlib.Path, app: pathlib.Path | None,
 
 
 def main() -> int:
+    """Command line entry for the web bundler.
+
+    --write-manifest builds and writes a bundle manifest for an app
+    tree; --stage stages a manifest's entries from exactly one of a
+    local tree or the live site. Returns the process exit code.
+    """
     ap = argparse.ArgumentParser()
     ap.add_argument("--write-manifest", action="store_true")
     ap.add_argument("--routes-only", action="store_true",

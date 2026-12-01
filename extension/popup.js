@@ -12,6 +12,13 @@
 
 var FREE_MINUTES = 60;
 
+/**
+ * Send a command to the background worker and resolve with its reply.
+ *
+ * Builds the fromPopup message, copying the fraction and voiceURI
+ * extras when present. A transport error or an empty reply resolves
+ * to an { ok: false, error } object instead of rejecting.
+ */
 function send(cmd, extra) {
   return new Promise(function (resolve) {
     try {
@@ -33,10 +40,18 @@ function send(cmd, extra) {
   });
 }
 
+/** Show a message in the popup's status line. */
 function setStatus(text) {
   document.getElementById('status').textContent = text;
 }
 
+/**
+ * Turn a reader state reply into the popup's status sentence.
+ *
+ * Reports the error for a failed or missing reply, names the
+ * playing, paused or idle state, and appends the paragraph
+ * position when the reply carries one.
+ */
 function stateText(r) {
   if (!r) return 'No response from the page.';
   if (r.ok === false && r.error) {
@@ -67,6 +82,13 @@ function stateText(r) {
   return base;
 }
 
+/**
+ * Reflect a reader reply in the popup UI.
+ *
+ * Updates the status line and the position label, and moves the
+ * seek slider to the reported progress unless the user is
+ * currently holding it.
+ */
 function reflect(r) {
   setStatus(stateText(r));
   var pos = document.getElementById('position');
@@ -86,12 +108,19 @@ function reflect(r) {
   }
 }
 
+/**
+ * Wire a popup button to a reader command.
+ *
+ * Clicking the element with the given id sends the command to the
+ * background worker and reflects the reply in the popup.
+ */
 function wire(id, cmd) {
   document.getElementById(id).addEventListener('click', function () {
     send(cmd).then(reflect);
   });
 }
 
+/** Return today's date as a YYYY-MM-DD key — the meter's per-day bucket name in extension storage. */
 function dayKey() {
   var d = new Date();
   return (
@@ -103,6 +132,13 @@ function dayKey() {
   );
 }
 
+/**
+ * Render the free-listening meter from extension storage.
+ *
+ * Shows the unlocked state when the unlock flag is set; otherwise
+ * fills the bar by today's used time against FREE_MINUTES and
+ * labels it with the whole minutes used.
+ */
 function renderMeter() {
   chrome.storage.local.get(['dogearMeter', 'dogearUnlocked'], function (o) {
     o = o || {};
@@ -120,7 +156,7 @@ function renderMeter() {
   });
 }
 
-/* The voice picker (1.1.0): DogEar's own voice leads, then the
+/** The voice picker (1.1.0): DogEar's own voice leads, then the
    system default, then every on-device voice this browser
    reports — the same list the page's reader resolves against.
    The choice persists in the extension's storage (the content

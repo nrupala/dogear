@@ -20,9 +20,11 @@
 import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 
+/** Read one payload file relative to the extension root and return its text. */
 const read = (rel) => readFileSync(new URL('../' + rel, import.meta.url), 'utf8');
 
 let failures = 0;
+/** Record one smoke-test result: print PASS or FAIL with the message and count the failures. */
 function check(cond, msg) {
   console.log((cond ? 'PASS ' : 'FAIL ') + msg);
   if (!cond) failures++;
@@ -110,11 +112,13 @@ check(window.ReaderCore.VERSION === '0.4.0', 'engine is the pinned 0.4.0');
 window.eval(read('content.js'));
 check(typeof messageListener === 'function', 'content glue registered its listener');
 
+/** Send one protocol message to the content script's registered listener and resolve with its response. */
 function command(msg) {
   return new Promise((resolve) => {
     messageListener(msg, {}, (resp) => resolve(resp));
   });
 }
+/** Wait 30 ms so queued speech and DOM work can settle before the next assertion. */
 const tick = () => new Promise((r) => setTimeout(r, 30));
 
 // ---- read-page ---------------------------------------------------------------
@@ -245,6 +249,7 @@ check(spoken[spoken.length - 1].includes('Place is kept per page'),
 const geoSpans = [...paras[2].querySelectorAll('.rc-sent')]
   .filter((s) => !s.querySelector('.rc-sent'));
 check(geoSpans.length === 2, 'nav: final paragraph carries two live sentences');
+/** Build a one-entry client-rect list with the given bounds, for stubbing an element's geometry. */
 const rectOf = (l, t, r, b) =>
   [{ left: l, top: t, right: r, bottom: b, width: r - l, height: b - t, x: l, y: t }];
 geoSpans[0].getClientRects = () => rectOf(0, 0, 300, 20);

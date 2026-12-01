@@ -33,6 +33,13 @@ DEPLOY_SIGNED = "/home/hatch/workspace/site-integrity/deploy_signed.py"
 
 
 def main() -> None:
+    """Deploy a worker through the signed-deploy wrapper only.
+
+    Parses the worker name and module file plus the optional --note
+    and --main-module flags (a legacy metadata JSON positional is read
+    for main_module only, its bindings ignored), then delegates to
+    deploy_signed.py and fails when the wrapper does.
+    """
     args = sys.argv[1:]
     if len(args) < 2 or any(a in ("-h", "--help") for a in args):
         sys.exit(__doc__)

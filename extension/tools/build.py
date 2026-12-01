@@ -50,6 +50,12 @@ PAYLOAD_FILES = [
 
 
 def stage(name, manifest_src):
+    """Stage one store flavour into its build/stage-<name> directory.
+
+    Clears any previous staging for the flavour, copies exactly the
+    allowlisted payload files, and places the given manifest at the
+    stage root as manifest.json. Returns the stage directory.
+    """
     stage_dir = BUILD / f"stage-{name}"
     if stage_dir.exists():
         shutil.rmtree(stage_dir)
@@ -66,6 +72,11 @@ def stage(name, manifest_src):
 
 
 def zip_dir(stage_dir, zip_path):
+    """Zip a staged directory into the given path and return the path.
+
+    Removes any existing zip first, then writes every staged file under
+    its path relative to the stage root, deflate-compressed.
+    """
     if zip_path.exists():
         zip_path.unlink()
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as z:
@@ -76,6 +87,12 @@ def zip_dir(stage_dir, zip_path):
 
 
 def main():
+    """Build the Chrome, Edge and Firefox store zips.
+
+    Reads the version from the Chromium manifest, stages each flavour
+    with its own manifest, zips it into build/, and prints each zip
+    name and size. Returns 0.
+    """
     manifest = json.loads((ROOT / "manifest.json").read_text())
     version = manifest["version"]
     BUILD.mkdir(exist_ok=True)

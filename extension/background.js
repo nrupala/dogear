@@ -19,6 +19,14 @@ var MENU_SELECTION = 'dogear-read-selection';
 var MENU_FROM_HERE = 'dogear-read-from-here';
 var MENU_THIS_ONLY = 'dogear-read-this-only';
 
+/**
+ * (Re)create the four DogEar context-menu entries.
+ *
+ * Clears all existing menus first, then adds the read-page,
+ * read-selection, read-from-here and read-this-only items with
+ * their page and selection contexts. Does nothing when the
+ * contextMenus API is unavailable.
+ */
 function createMenus() {
   if (!chrome.contextMenus) return;
   chrome.contextMenus.removeAll(function () {

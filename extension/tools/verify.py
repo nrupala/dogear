@@ -38,16 +38,30 @@ failures = []
 
 
 def check(cond, msg):
+    """Record one verification result.
+
+    Prints PASS or FAIL with the message, and appends the message to
+    the module-level failures list when the condition does not hold.
+    """
     print(("PASS " if cond else "FAIL ") + msg)
     if not cond:
         failures.append(msg)
 
 
 def sha256(p):
+    """Return the SHA-256 hex digest of the file at the given path."""
     return hashlib.sha256(Path(p).read_bytes()).hexdigest()
 
 
 def main():
+    """Run every extension-tree check and report the verdict.
+
+    Validates both manifests and their permission sets, checks that
+    every referenced file exists and every icon is non-empty, compares
+    the vendored reader-core bytes with its pin, scans the shell code
+    for network surface, and — when --zips is given — also validates
+    the built store zips against the exact runtime payload.
+    """
     man = json.loads((ROOT / "manifest.json").read_text())
     man_ff = json.loads((ROOT / "manifest.firefox.json").read_text())
     check(man.get("manifest_version") == 3, "chromium manifest is MV3")
