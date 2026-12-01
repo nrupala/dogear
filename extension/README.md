@@ -35,7 +35,9 @@ reader-core; they never fork it. The pinned bytes live in
   that live on your device. To change the voice, change your system's
   default voice in your OS settings.
 - **Metering, honestly** — listening counts toward the same **60 free
-  minutes a day** every DogEar surface shares; the one-time unlock
+  minutes a day** the other DogEar surfaces offer — counted per
+  surface until the shared meter bridge lands (see Known Phase 1
+  boundaries below); the one-time unlock
   (US$24.99) in the DogEar app removes the limit. The device's voices
   are never sold — the charge is for heavy use of the app.
 

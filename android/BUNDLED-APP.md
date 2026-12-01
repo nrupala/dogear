@@ -5,6 +5,15 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 -->
 
 # DogEar bundled app — the two-endpoint design (2026-10-22)
+> **Gate 49 note (2026-12-01):** the Whisper-pack-in-the-APK
+> decision below is a dated design record and does NOT describe
+> the shipped build. The build-15 artifact (`dogear.aab`,
+> 4.9 MB) bundles no voice model: `config.js` states no model
+> ships inside the app, and each model is downloaded by the
+> user from `/pack/v2` under its own licence, exactly as the
+> in-app privacy page describes. Read the pack paragraphs
+> below as history, not as the current surface.
+
 
 **Owner's architecture decision (2026-10-22 02:18 MDT):** *"Let the web
 deploy get ready, because it can always be a backup. And pack it up —

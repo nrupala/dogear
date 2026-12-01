@@ -113,3 +113,60 @@ no-cancel-on-hide behavior.
 - v1: embed on all sites (this repo) ✅
 - Browser extensions: Chrome/Edge, Firefox — Phase 1 shipped (in `extension/`) ✅
 - Web app: document in, cross-device resume
+
+## Permissions and network surface (Gate 49 inventory, 2026-12-01)
+
+The complete declared surface, inventoried from the artifacts
+themselves (source manifests, the build-15 AAB's merged manifest
+dumped with bundletool, the worker code, and the client code) —
+anything not listed here is not part of the app.
+
+**Android app — permissions declared in `android/app/src/main/AndroidManifest.xml`:**
+`INTERNET` (the WebView shell fetches the web endpoint),
+`POST_NOTIFICATIONS`, `RECORD_AUDIO` (Talk: on-device Whisper
+transcription; nothing is recorded to storage or uploaded),
+`MODIFY_AUDIO_SETTINGS` (Chromium's WebView capture path refuses
+to open an audio device without it), `com.android.vending.BILLING`
+(Play Billing for the unlock and tips), `FOREGROUND_SERVICE`,
+`FOREGROUND_SERVICE_MEDIA_PLAYBACK`, and `WAKE_LOCK` (screen-off
+reading). The app also declares a `<queries>` visibility block for
+`android.intent.action.TTS_SERVICE` (the voice picker enumerates
+the phone's speech engines) and sets `allowBackup="false"`.
+
+**Android app — extra entries in the BUILT artifact's merged
+manifest (build 15, `dogear.aab`) that come from library merges,
+not from the source manifest above:** `ACCESS_NETWORK_STATE` and
+the signature-level custom permission
+`app.getdogear.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` (both
+contributed by the AndroidX / Play Billing libraries the build
+merges), plus library components (AndroidX startup provider,
+Play Billing proxy activities, `ShortcutTrampolineActivity`).
+No other permission appears in the built artifact.
+
+**Android app — native surface:** `SpeechService`, a foreground
+service of type `mediaPlayback` (`stopWithTask="false"`), owns the
+device's own TextToSpeech engine for background and screen-off
+reading; `MainActivity` requests `RECORD_AUDIO` and
+`POST_NOTIFICATIONS` at runtime; the WebView bridge
+(`DogEarJsBridge`, 23 `@JavascriptInterface` methods) is the only
+JS-to-native door.
+
+**Browser extension — permissions (both manifests):** `activeTab`,
+`scripting`, `contextMenus`, `storage`. No host permissions and no
+network calls anywhere in the extension shell (see
+`extension/README.md`).
+
+**Web app — network surface:** the client calls exactly three
+first-party endpoints — `POST /api/import` (link fetch),
+`POST /api/verify-purchase` (stateless purchase-verification seam;
+validates the claim's shape, stores nothing, answers
+`verified:false` until a Play Developer API credential exists),
+and `POST /api/improvement-request` (the About form; the one route
+that stores user-typed words, in the REQUESTS KV namespace) — plus
+same-origin `GET`/`HEAD /pack/v1/*` and `/pack/v2/*` voice-pack
+downloads from the PACK R2 bucket, and service-worker same-origin
+app-shell fetches. The worker (the web app's server side) holds
+exactly two bindings: REQUESTS (KV) and PACK (R2). Reading aloud
+uses the platform `speechSynthesis`; Talk uses `getUserMedia` +
+MediaRecorder feeding the on-device Whisper pack. No analytics,
+beacon, WebSocket, or third-party calls exist in the client.
