@@ -1,0 +1,1 @@
+{"edges":{"by_kind":{"calls":24744,"contains":8194,"defines":16763,"implements":7,"imports":51,"inherits":510,"reads":13587,"writes":4295},"total":68151},"nodes":{"by_kind":{"class":766,"doc":13,"external":8899,"file":63,"function":1906,"interface":8,"method":4537,"module":63,"package":2,"variable":838},"total":17095}}

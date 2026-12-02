@@ -1,56 +1,73 @@
 {
   "worker": "dogear-app",
-  "worker_sha256": "83293d98c8f755504d168c623fe95c7187fad457eea7c51778f8951f9cc07106",
-  "web_version": "1.6.0",
+  "worker_sha256": "877318062a6b245274a00ec3c8de6e4a85ab518b8cd56b62b9726a3a5bb2b95a",
+  "shell_cache": "dogear-app-shell-5187c71dbc63",
+  "web_version": "1.7.0",
   "variant": "routes-only",
   "entries": [
     {
       "route": "/",
       "asset": "index.html",
       "type": "text/html; charset=utf-8",
-      "bytes": 14059,
-      "sha256": "92b0e79c3502a0b4851cbe3510102bbd0d08f57f996354355d8bca970091eb06",
+      "bytes": 28516,
+      "sha256": "03cc8b9aa5b573d87ccf1b459ffddbb291aae90905ae732bb0408cc1e175523d",
       "source": "src/index.html"
     },
     {
       "route": "/.well-known/assetlinks.json",
       "asset": ".well-known/assetlinks.json",
       "type": "application/json; charset=utf-8",
-      "bytes": 256,
-      "sha256": "aeb9d961cc8b37f62d955ed9c21c2cd496827c7949e4de94d7b7e3975b9cdaff",
+      "bytes": 354,
+      "sha256": "468822e913fd22f1bfc1aa04eccfac46f9331e6520289314b799cdddeddd0f67",
       "source": "src/assetlinks.json"
     },
     {
       "route": "/app.css",
       "asset": "app.css",
       "type": "text/css; charset=utf-8",
-      "bytes": 5700,
-      "sha256": "6d16e4f3da1c7ff190752ddc6bec05badc20046a312f12b88dc4d4974bef9963",
+      "bytes": 9150,
+      "sha256": "aaca908f4ee9f756805e62aeb522eec3744c96aea8f3be06df29ce55f954e706",
       "source": "src/app.css"
     },
     {
       "route": "/app.js",
       "asset": "app.js",
       "type": "text/javascript; charset=utf-8",
-      "bytes": 75645,
-      "sha256": "fecc8c1d14fd1ff2cf137a18b48ec608612fbaf211e2a3b34ecc44b47de75fbb",
+      "bytes": 240498,
+      "sha256": "cd2d541b2556e971601d924b8f91b702eecc2e54f435adb686dc73751db183e4",
       "source": "src/app.js"
     },
     {
       "route": "/billing.js",
       "asset": "billing.js",
       "type": "text/javascript; charset=utf-8",
-      "bytes": 9275,
-      "sha256": "a125c85860b22d24e6ec4e070c49f71bc92c26dccdbceadb2bfa4435403a2782",
+      "bytes": 10851,
+      "sha256": "f7125263e60ab08e73087f4c10a3a0286afa9c21be583132afc5d92a167219f8",
       "source": "src/billing.js"
     },
     {
       "route": "/config.js",
       "asset": "config.js",
       "type": "text/javascript; charset=utf-8",
-      "bytes": 3417,
-      "sha256": "ae1e7148e34943807be95eda8905c6486449acac4dc4fe05b8090b2204cc3075",
+      "bytes": 4823,
+      "sha256": "e3c3363a10c161f80d193872ee3f172ee48392d2c9328d2f214c7b6c24d6e1ea",
       "source": "src/config.js"
+    },
+    {
+      "route": "/evidence.js",
+      "asset": "evidence.js",
+      "type": "text/javascript; charset=utf-8",
+      "bytes": 8813,
+      "sha256": "be5d80e54c142ade42c943fcea68235616d61cc85c79c10ab5b81404eff52c92",
+      "source": "src/evidence.js"
+    },
+    {
+      "route": "/help",
+      "asset": "help",
+      "type": "text/html; charset=utf-8",
+      "bytes": 4222,
+      "sha256": "df45d41d9ecb88710d98f52cb2e4fa06541cbe32251c25f193890793741f3b82",
+      "source": "src/help.html"
     },
     {
       "route": "/icons/apple-touch-icon.png",
@@ -88,17 +105,25 @@
       "route": "/ingest.js",
       "asset": "ingest.js",
       "type": "text/javascript; charset=utf-8",
-      "bytes": 11382,
-      "sha256": "7f0e1a983bcc25b246cd49bab932efdfb29a837612b62faa0930d56d09736051",
+      "bytes": 18254,
+      "sha256": "40f0236efff348daada15003cb7ebe73892a5d0a263553751cad116f5dd32a82",
       "source": "src/ingest.js"
     },
     {
       "route": "/licence.js",
       "asset": "licence.js",
       "type": "text/javascript; charset=utf-8",
-      "bytes": 5459,
-      "sha256": "6b91792ce5d66cf69666e879ce4ea69b84c3160eccda775557a9865250162f39",
+      "bytes": 5560,
+      "sha256": "04fd0d3538c7cb53f45c4571e8466a534216673c3d79bbc1d0b2f2a895c90ff8",
       "source": "src/licence.js"
+    },
+    {
+      "route": "/licences",
+      "asset": "licences",
+      "type": "text/html; charset=utf-8",
+      "bytes": 3499,
+      "sha256": "3f63990c70db52af2dc080ec7a2389562cff97e7463999046b2955bd0719feeb",
+      "source": "src/licences.html"
     },
     {
       "route": "/manifest.webmanifest",
@@ -112,81 +137,97 @@
       "route": "/meter.js",
       "asset": "meter.js",
       "type": "text/javascript; charset=utf-8",
-      "bytes": 8314,
-      "sha256": "eff87fd0b7dc7b14344a3d8d5dfe3df46a23726415206fc949e95009238b2786",
+      "bytes": 9600,
+      "sha256": "89b33abc2f8f559a77051b947d1b110eb32d96fbf543dcf43f437395e6d4f56e",
       "source": "src/meter.js"
     },
     {
       "route": "/native-bridge.js",
       "asset": "native-bridge.js",
       "type": "text/javascript; charset=utf-8",
-      "bytes": 20823,
-      "sha256": "ecb41b09bec68f3b49f1f28aff15f2d96ca1630ae2b46a616715551ebdadf7b6",
+      "bytes": 22991,
+      "sha256": "ec3d8b46d590f8c4c56f6d8807531adb3375b15e4ba2e7915429347bda66270b",
       "source": "src/native-bridge.js"
     },
     {
       "route": "/privacy",
       "asset": "privacy.html",
       "type": "text/html; charset=utf-8",
-      "bytes": 6257,
-      "sha256": "e34938602b42750766f272831c53841729b0f0fcfc8e52c9e92d60681becd183",
+      "bytes": 6962,
+      "sha256": "dd50e3cf815fee919fd7b0a036038cbc1dbd3c9ff5a0f83b3b5b80d230694a34",
       "source": "src/privacy.html"
     },
     {
       "route": "/reader-core.css",
       "asset": "reader-core.css",
       "type": "text/css; charset=utf-8",
-      "bytes": 1656,
-      "sha256": "5ae01128a9ea4c66953e0d01d4f3ececa3b7242cd157aea7ab239d18a133fcb2",
+      "bytes": 2082,
+      "sha256": "af7a6a00e4b19948897d6e1b50b97e031ef8ed4758e909a0b0a3bc7f287ab450",
       "source": "VENDOR_READER/reader-core.css"
     },
     {
       "route": "/reader-core.js",
       "asset": "reader-core.js",
       "type": "text/javascript; charset=utf-8",
-      "bytes": 15013,
-      "sha256": "df494ccb05235615d4533195a2cb30c04ceac69a714e40af50596c0b365b3712",
+      "bytes": 43806,
+      "sha256": "f4c3a9f9e4cbc8301d887b82ecdf2952fcbffcec633a28b59a5f27df8e49f0ad",
       "source": "VENDOR_READER/reader-core.js"
     },
     {
       "route": "/releases",
       "asset": "releases.html",
       "type": "text/html; charset=utf-8",
-      "bytes": 13488,
-      "sha256": "1f053fedfa6a9c968988f92bc99523a19500223ca3338cc05439ce1f40ce615a",
+      "bytes": 15871,
+      "sha256": "7b962ff00cbcdaee7e5aa6e6249dadbc75b0093fc6fde54ce9b60f00fcd840d3",
       "source": "src/releases.html"
     },
     {
       "route": "/retrieval.js",
       "asset": "retrieval.js",
       "type": "text/javascript; charset=utf-8",
-      "bytes": 19259,
-      "sha256": "a4096a70575668549da31e5d34dc7be4c6872861c4fbbbc57fb45bdc8c8f6572",
+      "bytes": 19362,
+      "sha256": "0c22ce8f4fc69523a32e89da9653be5545398ef55375ce6b7fba8e661f9421c9",
       "source": "src/retrieval.js"
     },
     {
       "route": "/selfmodel.js",
       "asset": "selfmodel.js",
       "type": "text/javascript; charset=utf-8",
-      "bytes": 11139,
-      "sha256": "f830cdad1fa261eba8f919c273621e0faf3fcf13b4989a8eb03083b7363e56d2",
+      "bytes": 11278,
+      "sha256": "25fcaf65368fe252dac37b5c14efac77a2a064d4bfd01bd33095bcd94b058a70",
       "source": "src/selfmodel.js"
     },
     {
       "route": "/speaker.js",
       "asset": "speaker.js",
       "type": "text/javascript; charset=utf-8",
-      "bytes": 10506,
-      "sha256": "ee11958458cf30195119ce3fe42d6a3eaf613617e0f7b8968be14ed22c0022f2",
+      "bytes": 12871,
+      "sha256": "5cd6f31662dcf5bb238bf5b13e4e990b14b384b9bebd537f39c91d6a2f3266ff",
       "source": "src/speaker.js"
     },
     {
       "route": "/sw.js",
       "asset": "sw.js",
       "type": "text/javascript; charset=utf-8",
-      "bytes": 3620,
-      "sha256": "c47afde2ca982429dbf6110a6e3cdea85a5b1341271479fd99956c801a5fccd0",
+      "bytes": 4434,
+      "sha256": "73eb1abd623b0f555563f983461ea79e33c878482b25a086bfa1e9901e806880",
       "source": "src/sw.js"
+    },
+    {
+      "route": "/terms",
+      "asset": "terms.html",
+      "type": "text/html; charset=utf-8",
+      "bytes": 3459,
+      "sha256": "5aedff7b8550b5f4c3698a0b92bbec1dc0a20c003558ff9d5b259ba5590df098",
+      "source": "src/terms.html"
+    },
+    {
+      "route": "/ttspack.js",
+      "asset": "ttspack.js",
+      "type": "text/javascript; charset=utf-8",
+      "bytes": 14873,
+      "sha256": "1732a6ee9a01a4b8ebb80222100d6375436520d33b733907ea052a3654d1f6ee",
+      "source": "src/ttspack.js"
     },
     {
       "route": "/vendor/jszip.min.js",
@@ -229,13 +270,21 @@
       "source": "vendor/ingest/pdf.worker.min.mjs"
     },
     {
+      "route": "/voicefx.js",
+      "asset": "voicefx.js",
+      "type": "text/javascript; charset=utf-8",
+      "bytes": 5653,
+      "sha256": "72560eccbe1b4691db960578800b54e6d6d78a231612c8d5f290efe3ea1c21a7",
+      "source": "src/voicefx.js"
+    },
+    {
       "route": "/voicepack.js",
       "asset": "voicepack.js",
       "type": "text/javascript; charset=utf-8",
-      "bytes": 36492,
-      "sha256": "e4dfa6933474f50c7215a72e8539959a9def047946d3f0b3ad2fbce5d3752c80",
+      "bytes": 50506,
+      "sha256": "e1eac875f7f1042ff8a6ff0d8841bc4343ad0eb5f303cc6f846fb89cbc86ceca",
       "source": "src/voicepack.js"
     }
   ],
-  "total_bytes": 2792136
+  "total_bytes": 3078664
 }

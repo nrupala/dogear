@@ -20,6 +20,12 @@ HERE = Path(__file__).resolve().parent.parent
 SRC = HERE / "reader" / "dogear.js"
 
 def main() -> None:
+    """Emit the dogearBlock() JS function generated from reader/dogear.js.
+
+    Reads the canonical reader source, refuses it if it contains a
+    literal closing script tag, and writes to stdout a JS function
+    returning the mount div plus the reader as an inline script block.
+    """
     src = SRC.read_text(encoding="utf-8")
     assert "</script" not in src.lower(), "dogear.js must not contain a literal </script>"
     # json.dumps -> one ASCII-safe double-quoted JS string literal

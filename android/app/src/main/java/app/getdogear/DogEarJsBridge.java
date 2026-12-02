@@ -9,7 +9,6 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
-import android.net.Uri;
 import android.os.PowerManager;
 import android.provider.Settings;
 import android.speech.tts.TextToSpeech;
@@ -17,6 +16,9 @@ import android.webkit.JavascriptInterface;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
+
+import java.io.File;
+import java.io.FileInputStream;
 
 import java.lang.ref.WeakReference;
 import java.util.List;
@@ -85,18 +87,47 @@ public class DogEarJsBridge {
             @Override
             public void run() {
                 try {
-                    Intent i = new Intent(
-                            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
-                    i.setData(Uri.parse("package:" + appContext.getPackageName()));
-                    a.startActivity(i);
-                } catch (Exception e) {
-                    try {
-                        a.startActivity(new Intent(
-                                Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
-                    } catch (Exception ignored) {}
-                }
+                    a.startActivity(new Intent(
+                            Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+                } catch (Exception ignored) {}
             }
         });
+    }
+
+    // ------------------------------------------------------------------
+    // Crash record (Build 16, Ship-Evidence Standard)
+    // ------------------------------------------------------------------
+
+    /** The failure record the Application's crash handler wrote
+     *  before the process died, or "" when there is none. The page
+     *  takes it in on the next launch (evidence.js) and clears it
+     *  here, so each record is taken exactly once. */
+    @JavascriptInterface
+    public String getCrashRecord() {
+        try {
+            File f = new File(appContext.getFilesDir(),
+                    Application.CRASH_RECORD_FILE);
+            if (!f.exists() || f.length() == 0) return "";
+            FileInputStream in = new FileInputStream(f);
+            try {
+                byte[] buf = new byte[(int) Math.min(f.length(), 16384)];
+                int n = in.read(buf);
+                if (n <= 0) return "";
+                return new String(buf, 0, n, "UTF-8");
+            } finally {
+                in.close();
+            }
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    @JavascriptInterface
+    public void clearCrashRecord() {
+        try {
+            new File(appContext.getFilesDir(),
+                    Application.CRASH_RECORD_FILE).delete();
+        } catch (Exception ignored) {}
     }
 
     // ------------------------------------------------------------------

@@ -34,6 +34,18 @@ is the packaging step that keeps that true mechanically:
 Asset layout mirrors URL paths: "/" -> web/index.html,
 "/privacy" -> web/privacy.html, "/app.js" -> web/app.js,
 "/pack/v1/<rel>" -> web/pack/v1/<rel>.
+
+One route is not served from its source bytes: /sw.js. build.py
+stamps the service worker's shell cache name into the built
+worker (the __SHELL_STAMP__ placeholder in src/sw.js becomes the
+build's shell stamp), so the bytes the worker serves — and the
+bytes dist/build-manifest.json pins — are the STAMPED ones.
+Every read of /sw.js below therefore applies the stamp recorded
+in the dist build manifest (its shell_cache) to the source
+bytes, which reproduces the served bytes exactly. Reading the
+unstamped source instead made --write-manifest report a false
+/sw.js drift against any post-stamping tree (and made --stage
+--from-dir materialize a worker the manifest does not pin).
 """
 import argparse
 import hashlib
@@ -49,8 +61,12 @@ import urllib.request
 ROUTES = {
     "/": ("src/index.html", "text/html; charset=utf-8"),
     "/privacy": ("src/privacy.html", "text/html; charset=utf-8"),
+    "/terms": ("src/terms.html", "text/html; charset=utf-8"),
+    "/help": ("src/help.html", "text/html; charset=utf-8"),
     "/releases": ("src/releases.html", "text/html; charset=utf-8"),
+    "/licences": ("src/licences.html", "text/html; charset=utf-8"),
     "/app.js": ("src/app.js", "text/javascript; charset=utf-8"),
+    "/evidence.js": ("src/evidence.js", "text/javascript; charset=utf-8"),
     "/config.js": ("src/config.js", "text/javascript; charset=utf-8"),
     "/meter.js": ("src/meter.js", "text/javascript; charset=utf-8"),
     "/billing.js": ("src/billing.js", "text/javascript; charset=utf-8"),
@@ -58,6 +74,8 @@ ROUTES = {
     "/ingest.js": ("src/ingest.js", "text/javascript; charset=utf-8"),
     "/retrieval.js": ("src/retrieval.js", "text/javascript; charset=utf-8"),
     "/voicepack.js": ("src/voicepack.js", "text/javascript; charset=utf-8"),
+    "/voicefx.js": ("src/voicefx.js", "text/javascript; charset=utf-8"),
+    "/ttspack.js": ("src/ttspack.js", "text/javascript; charset=utf-8"),
     "/speaker.js": ("src/speaker.js", "text/javascript; charset=utf-8"),
     "/selfmodel.js": ("src/selfmodel.js", "text/javascript; charset=utf-8"),
     "/native-bridge.js": ("src/native-bridge.js", "text/javascript; charset=utf-8"),
@@ -89,6 +107,7 @@ PACK_TYPES = {
 
 
 def sha256(b: bytes) -> str:
+    """Return the SHA-256 hex digest of the given bytes."""
     return hashlib.sha256(b).hexdigest()
 
 
@@ -96,12 +115,13 @@ def asset_rel(route: str) -> str:
     """URL route -> path inside the assets/web tree."""
     if route == "/":
         return "index.html"
-    if route in ("/privacy", "/releases"):
+    if route in ("/privacy", "/releases", "/terms"):
         return route[1:] + ".html"
     return route[1:]
 
 
 def reader_dir(app: pathlib.Path) -> pathlib.Path:
+    """Return the app's single vendored reader-core pin directory, aborting when the tree does not carry exactly one pin."""
     pins = sorted((app / "vendor").glob("reader-core-*"))
     if len(pins) != 1:
         raise SystemExit("expected exactly one vendored reader-core pin")
@@ -109,17 +129,50 @@ def reader_dir(app: pathlib.Path) -> pathlib.Path:
 
 
 def read_source(app: pathlib.Path, src: str) -> bytes:
+    """Read one bundle source as bytes, resolving a VENDOR_READER/ prefix into the pinned reader-core directory and any other path relative to the app tree."""
     if src.startswith("VENDOR_READER/"):
         return (reader_dir(app) / src.split("/", 1)[1]).read_bytes()
     return (app / src).read_bytes()
 
 
+def stamp_sw(raw: bytes, shell_cache: str | None) -> bytes:
+    """Apply build.py's shell stamp to the /sw.js source bytes.
+
+    build.py replaces the __SHELL_STAMP__ placeholder with the
+    stamp suffix of the shell cache name it records in the dist
+    build manifest; doing the same replacement here reproduces
+    the served bytes byte-for-byte. Without a recorded stamp (or
+    without the placeholder) the source bytes pass through, and
+    the manifest cross-check remains the judge."""
+    if not shell_cache:
+        return raw
+    stamp = shell_cache.removeprefix("dogear-app-shell-")
+    if not stamp or stamp == shell_cache:
+        return raw
+    return raw.replace(b"__SHELL_STAMP__", stamp.encode())
+
+
+def read_served(app: pathlib.Path, src: str, shell_cache: str | None) -> bytes:
+    """Source bytes as the worker serves them (see stamp_sw)."""
+    raw = read_source(app, src)
+    if src == "src/sw.js":
+        return stamp_sw(raw, shell_cache)
+    return raw
+
+
 def write_manifest(app: pathlib.Path, routes_only: bool = False) -> dict:
+    """Build the bundle manifest for an app tree, cross-checked against the deployed dist manifest.
+
+    Every route entry is hashed from the bytes the worker serves and
+    any drift against dist aborts the run; the full variant also
+    appends the generated pack manifest and every pinned v1 pack
+    file, each hash-verified against its pin. Returns the manifest.
+    """
     dist = json.loads((app / "dist" / "build-manifest.json").read_text())
     dist_assets = dist["assets"]
     entries = []
     for route, (src, ctype) in sorted(ROUTES.items()):
-        raw = read_source(app, src)
+        raw = read_served(app, src, dist.get("shell_cache"))
         digest = sha256(raw)
         want = dist_assets.get(route)
         if want is not None and want != digest:
@@ -131,6 +184,7 @@ def write_manifest(app: pathlib.Path, routes_only: bool = False) -> dict:
         return {
             "worker": dist["worker"],
             "worker_sha256": dist["worker_sha256"],
+            "shell_cache": dist.get("shell_cache"),
             "web_version": json.loads((app / "package.json").read_text())["version"],
             "variant": "routes-only",
             "entries": entries,
@@ -156,6 +210,7 @@ def write_manifest(app: pathlib.Path, routes_only: bool = False) -> dict:
     return {
         "worker": dist["worker"],
         "worker_sha256": dist["worker_sha256"],
+        "shell_cache": dist.get("shell_cache"),
         "web_version": json.loads((app / "package.json").read_text())["version"],
         "variant": "full",
         "entries": entries,
@@ -164,6 +219,7 @@ def write_manifest(app: pathlib.Path, routes_only: bool = False) -> dict:
 
 
 def fetch_live(base: str, route: str) -> bytes:
+    """Fetch one route from a live base URL and return the response bytes."""
     req = urllib.request.Request(base.rstrip("/") + route,
                                  headers={"User-Agent": "dogear-bundle/1.0"})
     with urllib.request.urlopen(req, timeout=120) as r:
@@ -172,6 +228,13 @@ def fetch_live(base: str, route: str) -> bytes:
 
 def stage(manifest: dict, out: pathlib.Path, app: pathlib.Path | None,
           live: str | None) -> None:
+    """Write every manifest entry into the output tree, verified.
+
+    Entry bytes come from the live site when a base URL is given and
+    from the app tree otherwise (restamping the service worker when
+    its stamped form is what the manifest pins); any entry whose size
+    or hash differs from the manifest aborts the run.
+    """
     total = 0
     for e in manifest["entries"]:
         if live:
@@ -179,6 +242,22 @@ def stage(manifest: dict, out: pathlib.Path, app: pathlib.Path | None,
         else:
             raw = read_source(app, e["source"]) if not e["source"].startswith("dist/") \
                 else (app / e["source"]).read_bytes()
+            if e["source"] == "src/sw.js" and sha256(raw) != e["sha256"]:
+                # The manifest pins the STAMPED service worker (the
+                # bytes the worker serves); the source tree carries
+                # the placeholder. Restamp with the shell cache the
+                # manifest records — falling back to the app tree's
+                # own dist manifest for manifests written before the
+                # field existed — and let the verify below judge.
+                shell_cache = manifest.get("shell_cache")
+                if not shell_cache:
+                    try:
+                        shell_cache = json.loads(
+                            (app / "dist" / "build-manifest.json")
+                            .read_text()).get("shell_cache")
+                    except Exception:
+                        shell_cache = None
+                raw = stamp_sw(raw, shell_cache)
         if len(raw) != e["bytes"] or sha256(raw) != e["sha256"]:
             raise SystemExit(f"VERIFY FAIL {e['route']}: got {len(raw)} bytes "
                              f"sha {sha256(raw)[:16]}…, want {e['bytes']} sha {e['sha256'][:16]}…")
@@ -191,6 +270,12 @@ def stage(manifest: dict, out: pathlib.Path, app: pathlib.Path | None,
 
 
 def main() -> int:
+    """Command line entry for the web bundler.
+
+    --write-manifest builds and writes a bundle manifest for an app
+    tree; --stage stages a manifest's entries from exactly one of a
+    local tree or the live site. Returns the process exit code.
+    """
     ap = argparse.ArgumentParser()
     ap.add_argument("--write-manifest", action="store_true")
     ap.add_argument("--routes-only", action="store_true",

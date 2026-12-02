@@ -1,0 +1,3 @@
+audit entries: 3
+chain valid: true
+head: 042535b26727babb204f91ad46134300f3be39f286d3456c0c3228f536ff45ab
