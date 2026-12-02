@@ -218,7 +218,7 @@ repositories {
 dependencies {
     implementation fileTree(include: ['*.jar'], dir: 'libs')
 
-        implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.7.4'
+        implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.8.0'
 
     // Play Billing for the Digital Goods API (added 2026-11-12):
     // the browser-helper playbilling library wraps Play Billing
