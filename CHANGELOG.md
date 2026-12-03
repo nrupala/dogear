@@ -11,6 +11,14 @@ All notable changes to dogear are documented here, in
 
 ## [Unreleased]
 
+- **Android single version source** (Phase 0, item 2): the shell's
+  version now lives in `android/version.properties` (`VERSION_NAME=1.7.0`,
+  matching the web app's `package.json`). `app/build.gradle` derives
+  `versionName` from it and `versionCode` as MAJOR*10000 + MINOR*100 +
+  PATCH, so it moves from 16 to 10700 (monotonic for Play). The build fails if
+  `twa-manifest.json` disagrees; its stale `appVersionCode` 8 is now
+  10700. Rule and bump procedure: `android/VERSIONING.md`.
+
 - **Free allowance is now daily** (owner's ruling, 2026-11-07):
   60 free listening minutes per local day, renewing at midnight —
   replacing 600 minutes per month. The meter key is the local

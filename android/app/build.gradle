@@ -18,9 +18,39 @@
 */
 
 import groovy.xml.MarkupBuilder
+import groovy.json.JsonSlurper
 
 plugins {
     id 'com.android.application'
+}
+
+// ---- single version source (Phase 0, item 2) -------------------------
+// android/version.properties VERSION_NAME (X.Y.Z, the same value as the
+// web app's package.json) is the one source of the shell's version.
+// versionCode is derived: MAJOR*10000 + MINOR*100 + PATCH (1.7.0 ->
+// 10700), which stays monotonic for Play. twa-manifest.json must agree,
+// or the build fails. See android/VERSIONING.md.
+def versionProps = new Properties()
+rootProject.file('version.properties').withInputStream { versionProps.load(it) }
+def dogearVersionName = (versionProps.getProperty('VERSION_NAME') ?: '').trim()
+def versionParts = dogearVersionName.tokenize('.')
+if (versionParts.size() != 3 || !versionParts.every { it.isInteger() }) {
+    throw new GradleException("version.properties VERSION_NAME '" + dogearVersionName + "' is not X.Y.Z")
+}
+def vMajor = versionParts[0].toInteger()
+def vMinor = versionParts[1].toInteger()
+def vPatch = versionParts[2].toInteger()
+if (vMinor > 99 || vPatch > 99) {
+    throw new GradleException("version " + dogearVersionName + ": MINOR and PATCH must be 0-99 for the versionCode formula")
+}
+def dogearVersionCode = vMajor * 10000 + vMinor * 100 + vPatch
+def twaJson = new JsonSlurper().parse(rootProject.file('twa-manifest.json'))
+if (String.valueOf(twaJson.appVersionName) != dogearVersionName ||
+        String.valueOf(twaJson.appVersion) != dogearVersionName ||
+        String.valueOf(twaJson.appVersionCode) != String.valueOf(dogearVersionCode)) {
+    throw new GradleException("VERSION MISMATCH twa-manifest.json (appVersionName=" + twaJson.appVersionName +
+        ", appVersion=" + twaJson.appVersion + ", appVersionCode=" + twaJson.appVersionCode + ") != " +
+        "version.properties " + dogearVersionName + " / " + dogearVersionCode)
 }
 
 def twaManifest = [
@@ -60,8 +90,8 @@ android {
         applicationId "app.getdogear"
         minSdkVersion 24
         targetSdkVersion 36
-        versionCode 16
-        versionName "1.7.0"
+        versionCode dogearVersionCode   // derived from version.properties: 1.7.0 -> 10700
+        versionName dogearVersionName
 
         // The name for the application
         resValue "string", "appName", twaManifest.name
