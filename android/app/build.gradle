@@ -29,23 +29,24 @@ import groovy.json.JsonSlurper
 def versionProps = new Properties()
 rootProject.file('version.properties').withInputStream { versionProps.load(it) }
 def dogearVersionName = (versionProps.getProperty('VERSION_NAME') ?: '').trim()
-def versionMatch = (dogearVersionName =~ /^(\d+)\.(\d+)\.(\d+)$/)
-if (!versionMatch.matches()) {
-    throw new GradleException("version.properties VERSION_NAME '${dogearVersionName}' is not X.Y.Z")
+def versionParts = dogearVersionName.tokenize('.')
+if (versionParts.size() != 3 || !versionParts.every { it.isInteger() }) {
+    throw new GradleException("version.properties VERSION_NAME '" + dogearVersionName + "' is not X.Y.Z")
 }
-def vMajor = versionMatch.group(1).toInteger()
-def vMinor = versionMatch.group(2).toInteger()
-def vPatch = versionMatch.group(3).toInteger()
+def vMajor = versionParts[0].toInteger()
+def vMinor = versionParts[1].toInteger()
+def vPatch = versionParts[2].toInteger()
 if (vMinor > 99 || vPatch > 99) {
-    throw new GradleException("version ${dogearVersionName}: MINOR and PATCH must be 0-99 for the versionCode formula")
+    throw new GradleException("version " + dogearVersionName + ": MINOR and PATCH must be 0-99 for the versionCode formula")
 }
 def dogearVersionCode = vMajor * 10000 + vMinor * 100 + vPatch
 def twaJson = new JsonSlurper().parse(rootProject.file('twa-manifest.json'))
-if (twaJson.appVersionName != dogearVersionName || twaJson.appVersion != dogearVersionName ||
-        twaJson.appVersionCode != dogearVersionCode) {
-    throw new GradleException("VERSION MISMATCH twa-manifest.json (appVersionName=${twaJson.appVersionName}, " +
-        "appVersion=${twaJson.appVersion}, appVersionCode=${twaJson.appVersionCode}) != " +
-        "version.properties ${dogearVersionName} / ${dogearVersionCode}")
+if (String.valueOf(twaJson.appVersionName) != dogearVersionName ||
+        String.valueOf(twaJson.appVersion) != dogearVersionName ||
+        String.valueOf(twaJson.appVersionCode) != String.valueOf(dogearVersionCode)) {
+    throw new GradleException("VERSION MISMATCH twa-manifest.json (appVersionName=" + twaJson.appVersionName +
+        ", appVersion=" + twaJson.appVersion + ", appVersionCode=" + twaJson.appVersionCode + ") != " +
+        "version.properties " + dogearVersionName + " / " + dogearVersionCode)
 }
 
 plugins {
