@@ -18,6 +18,35 @@
 */
 
 import groovy.xml.MarkupBuilder
+import groovy.json.JsonSlurper
+
+// ---- single version source (Phase 0, item 2) -------------------------
+// android/version.properties VERSION_NAME (X.Y.Z, the same value as the
+// web app's package.json) is the one source of the shell's version.
+// versionCode is derived: MAJOR*10000 + MINOR*100 + PATCH (1.7.0 ->
+// 10700), which stays monotonic for Play. twa-manifest.json must agree,
+// or the build fails. See android/VERSIONING.md.
+def versionProps = new Properties()
+rootProject.file('version.properties').withInputStream { versionProps.load(it) }
+def dogearVersionName = (versionProps.getProperty('VERSION_NAME') ?: '').trim()
+def versionMatch = (dogearVersionName =~ /^(\d+)\.(\d+)\.(\d+)$/)
+if (!versionMatch.matches()) {
+    throw new GradleException("version.properties VERSION_NAME '${dogearVersionName}' is not X.Y.Z")
+}
+def vMajor = versionMatch.group(1).toInteger()
+def vMinor = versionMatch.group(2).toInteger()
+def vPatch = versionMatch.group(3).toInteger()
+if (vMinor > 99 || vPatch > 99) {
+    throw new GradleException("version ${dogearVersionName}: MINOR and PATCH must be 0-99 for the versionCode formula")
+}
+def dogearVersionCode = vMajor * 10000 + vMinor * 100 + vPatch
+def twaJson = new JsonSlurper().parse(rootProject.file('twa-manifest.json'))
+if (twaJson.appVersionName != dogearVersionName || twaJson.appVersion != dogearVersionName ||
+        twaJson.appVersionCode != dogearVersionCode) {
+    throw new GradleException("VERSION MISMATCH twa-manifest.json (appVersionName=${twaJson.appVersionName}, " +
+        "appVersion=${twaJson.appVersion}, appVersionCode=${twaJson.appVersionCode}) != " +
+        "version.properties ${dogearVersionName} / ${dogearVersionCode}")
+}
 
 plugins {
     id 'com.android.application'
@@ -60,8 +89,8 @@ android {
         applicationId "app.getdogear"
         minSdkVersion 24
         targetSdkVersion 36
-        versionCode 16
-        versionName "1.7.0"
+        versionCode dogearVersionCode   // derived from version.properties: 1.7.0 -> 10700
+        versionName dogearVersionName
 
         // The name for the application
         resValue "string", "appName", twaManifest.name

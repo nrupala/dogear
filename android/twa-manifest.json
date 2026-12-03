@@ -21,7 +21,7 @@
     "alias": "android"
   },
   "appVersionName": "1.7.0",
-  "appVersionCode": 8,
+  "appVersionCode": 10700,
   "shortcuts": [],
   "generatorApp": "bubblewrap-cli",
   "webManifestUrl": "https://app.getdogear.app/manifest.webmanifest",
