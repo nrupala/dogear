@@ -20,6 +20,10 @@
 import groovy.xml.MarkupBuilder
 import groovy.json.JsonSlurper
 
+plugins {
+    id 'com.android.application'
+}
+
 // ---- single version source (Phase 0, item 2) -------------------------
 // android/version.properties VERSION_NAME (X.Y.Z, the same value as the
 // web app's package.json) is the one source of the shell's version.
@@ -47,10 +51,6 @@ if (String.valueOf(twaJson.appVersionName) != dogearVersionName ||
     throw new GradleException("VERSION MISMATCH twa-manifest.json (appVersionName=" + twaJson.appVersionName +
         ", appVersion=" + twaJson.appVersion + ", appVersionCode=" + twaJson.appVersionCode + ") != " +
         "version.properties " + dogearVersionName + " / " + dogearVersionCode)
-}
-
-plugins {
-    id 'com.android.application'
 }
 
 def twaManifest = [
