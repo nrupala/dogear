@@ -54,7 +54,7 @@ def twaManifest = [
 ]
 
 android {
-    compileSdkVersion 36
+    compileSdkVersion 37
     namespace "app.getdogear"
     defaultConfig {
         applicationId "app.getdogear"
