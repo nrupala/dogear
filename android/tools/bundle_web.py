@@ -69,6 +69,7 @@ ROUTES = {
     "/evidence.js": ("src/evidence.js", "text/javascript; charset=utf-8"),
     "/config.js": ("src/config.js", "text/javascript; charset=utf-8"),
     "/meter.js": ("src/meter.js", "text/javascript; charset=utf-8"),
+    "/mediasession.js": ("src/mediasession.js", "text/javascript; charset=utf-8"),
     "/billing.js": ("src/billing.js", "text/javascript; charset=utf-8"),
     "/licence.js": ("src/licence.js", "text/javascript; charset=utf-8"),
     "/ingest.js": ("src/ingest.js", "text/javascript; charset=utf-8"),
@@ -135,29 +136,53 @@ def read_source(app: pathlib.Path, src: str) -> bytes:
     return (app / src).read_bytes()
 
 
-def stamp_sw(raw: bytes, shell_cache: str | None) -> bytes:
-    """Apply build.py's shell stamp to the /sw.js source bytes.
+def stamp_version(raw: bytes, version: str | None) -> bytes:
+    """Apply build.py's version stamp: every text asset's
+    __APP_VERSION__ placeholder becomes package.json's version."""
+    if not version:
+        return raw
+    return raw.replace(b"__APP_VERSION__", version.encode())
 
-    build.py replaces the __SHELL_STAMP__ placeholder with the
-    stamp suffix of the shell cache name it records in the dist
-    build manifest; doing the same replacement here reproduces
-    the served bytes byte-for-byte. Without a recorded stamp (or
-    without the placeholder) the source bytes pass through, and
-    the manifest cross-check remains the judge."""
+
+def stamp_sw(raw: bytes, shell_cache: str | None,
+             version: str | None = None) -> bytes:
+    """Apply build.py's stamps to the /sw.js source bytes.
+
+    build.py first replaces __APP_VERSION__ with the version, then
+    replaces the __SHELL_STAMP__ placeholder with the stamp suffix
+    of the shell cache name it records in the dist build manifest
+    (dogear-app-shell-<version>-<stamp>); doing the same two
+    replacements here reproduces the served bytes byte-for-byte.
+    Without a recorded stamp (or without the placeholder) the
+    source bytes pass through, and the manifest cross-check
+    remains the judge."""
+    raw = stamp_version(raw, version)
     if not shell_cache:
         return raw
-    stamp = shell_cache.removeprefix("dogear-app-shell-")
+    prefix = "dogear-app-shell-" + (version + "-" if version else "")
+    stamp = shell_cache.removeprefix(prefix)
+    if not stamp or stamp == shell_cache:
+        stamp = shell_cache.removeprefix("dogear-app-shell-")
     if not stamp or stamp == shell_cache:
         return raw
     return raw.replace(b"__SHELL_STAMP__", stamp.encode())
 
 
-def read_served(app: pathlib.Path, src: str, shell_cache: str | None) -> bytes:
+def read_served(app: pathlib.Path, src: str, shell_cache: str | None,
+                version: str | None = None) -> bytes:
     """Source bytes as the worker serves them (see stamp_sw)."""
     raw = read_source(app, src)
     if src == "src/sw.js":
-        return stamp_sw(raw, shell_cache)
-    return raw
+        return stamp_sw(raw, shell_cache, version)
+    if src == "src/manifest.webmanifest" and version:
+        # build.py serves the manifest with a "version" field
+        # added, re-dumped sorted and minified; reproduce it.
+        man = json.loads(raw.decode("utf-8"))
+        man["version"] = version
+        return json.dumps(man, ensure_ascii=False,
+                          separators=(",", ":"),
+                          sort_keys=True).encode("utf-8")
+    return stamp_version(raw, version)
 
 
 def write_manifest(app: pathlib.Path, routes_only: bool = False) -> dict:
@@ -170,9 +195,10 @@ def write_manifest(app: pathlib.Path, routes_only: bool = False) -> dict:
     """
     dist = json.loads((app / "dist" / "build-manifest.json").read_text())
     dist_assets = dist["assets"]
+    web_version = json.loads((app / "package.json").read_text())["version"]
     entries = []
     for route, (src, ctype) in sorted(ROUTES.items()):
-        raw = read_served(app, src, dist.get("shell_cache"))
+        raw = read_served(app, src, dist.get("shell_cache"), web_version)
         digest = sha256(raw)
         want = dist_assets.get(route)
         if want is not None and want != digest:
@@ -240,7 +266,9 @@ def stage(manifest: dict, out: pathlib.Path, app: pathlib.Path | None,
         if live:
             raw = fetch_live(live, e["route"])
         else:
-            raw = read_source(app, e["source"]) if not e["source"].startswith("dist/") \
+            raw = read_served(app, e["source"], manifest.get("shell_cache"),
+                              manifest.get("web_version")) \
+                if not e["source"].startswith("dist/") \
                 else (app / e["source"]).read_bytes()
             if e["source"] == "src/sw.js" and sha256(raw) != e["sha256"]:
                 # The manifest pins the STAMPED service worker (the
@@ -257,7 +285,7 @@ def stage(manifest: dict, out: pathlib.Path, app: pathlib.Path | None,
                             .read_text()).get("shell_cache")
                     except Exception:
                         shell_cache = None
-                raw = stamp_sw(raw, shell_cache)
+                raw = stamp_sw(raw, shell_cache, manifest.get("web_version"))
         if len(raw) != e["bytes"] or sha256(raw) != e["sha256"]:
             raise SystemExit(f"VERIFY FAIL {e['route']}: got {len(raw)} bytes "
                              f"sha {sha256(raw)[:16]}…, want {e['bytes']} sha {e['sha256'][:16]}…")
