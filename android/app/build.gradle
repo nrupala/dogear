@@ -54,6 +54,10 @@ def twaManifest = [
 ]
 
 android {
+    buildFeatures {
+        // AGP 9: resValue in defaultConfig requires the feature explicitly on.
+        resValues true
+    }
     compileSdkVersion 37
     namespace "app.getdogear"
     defaultConfig {
