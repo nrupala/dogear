@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<!--
+SPDX-FileCopyrightText: 2026 2351485 ALBERTA INC.
+
+SPDX-License-Identifier: AGPL-3.0-or-later
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Help — DogEar</title>
+<meta name="description" content="How to use DogEar: listening, Talk, notes, settings — and what DogEar records about itself, and how to send that record to the developer when something goes wrong.">
+<meta name="theme-color" content="#081322">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" type="image/png" href="/icons/icon-192.png">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="/">
+    <img src="/icons/icon-192.png" alt="" width="34" height="34">
+    <span>DogEar</span>
+  </a>
+  <nav>
+    <a href="/">The app</a>
+    <a href="/privacy">Privacy</a>
+    <a href="/terms">Terms</a>
+    <a href="/releases">Release log</a>
+  </nav>
+</header>
+<main>
+  <h1>Help</h1>
+  <p class="lede">DogEar reads your documents aloud and answers
+    questions about them — on your device. Your documents never
+    leave it. This page explains the moving parts and what to try
+    when something goes wrong.</p>
+
+  <h2>Listening</h2>
+  <p>Add a document from the Bookshelf (paste text, or open a
+    file), then press Listen. DogEar reads from where you stopped
+    last time — your place is kept per document. Pause and Resume
+    are on the player bar; Stop ends the session. Every day
+    includes 1 hour of listening free; hearing a passage again
+    costs nothing, and a document you have started can always be
+    finished.</p>
+
+  <h2>Talk</h2>
+  <p>While a document is open, press Talk and ask a question out
+    loud. DogEar answers from the document itself and shows the
+    passage it used. The microphone is live only inside a Talk
+    exchange — the Diagnostics page shows the microphone state the
+    app sees, live. When the answer finishes, press Continue to go
+    back to listening from the place you left.</p>
+
+  <h2>Notes</h2>
+  <p>Talk exchanges become notes under Notes. Notes are yours:
+    selectable, editable, and exportable as Markdown, HTML or
+    plain text. Removing a document removes it from DogEar on
+    this device — there is no copy anywhere else to remove.</p>
+
+  <h2>Settings and voices</h2>
+  <p>Settings holds the reading voice, speed and volume, the
+    listening engine, and the microphone master switches. The
+    downloaded voice pack speaks with no network at all; your
+    device&rsquo;s own voices work without any download.</p>
+
+  <h2>When something goes wrong</h2>
+  <p>First try: close the document and open it again; then close
+    DogEar fully and reopen it. If the microphone seems stuck, open
+    Diagnostics — it shows the microphone state DogEar sees. If a
+    voice pack download stalls, check the connection and start the
+    download again; files already kept are not fetched twice.</p>
+
+  <h2>What DogEar records about itself — the diagnostics story</h2>
+  <p>DogEar keeps a small operational log on this device: when the
+    app starts, when the microphone changes state, and the outcome
+    of capture and playback events — timestamps and plain facts,
+    at most the last 300 entries. If the app fails, it writes a
+    crash record before it dies: what failed, where, and the
+    technical trace, at most the last 10. These records hold the
+    app&rsquo;s own operational facts only — never your documents,
+    your notes, anything you read or said, or who you are.</p>
+  <p>The whole record — log, crash records, and the app&rsquo;s
+    view of this device&rsquo;s capabilities — is one file, the
+    diagnostics bundle. It sits on this device until you act:
+    open <strong>About → Open Diagnostics</strong> in the app to
+    see it, download it, or send it to the developer. Sending opens
+    your share sheet or your email app addressed to
+    info@aimlds.org with the bundle ready — DogEar itself sends
+    nothing, and nothing leaves the device until you fire that
+    send.</p>
+
+  <p class="fine">DogEar is a product of 2351485 ALBERTA INC.
+    Support: info@aimlds.org.</p>
+</main>
+</body>
+</html>

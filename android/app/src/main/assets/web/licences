@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<!--
+SPDX-FileCopyrightText: 2026 2351485 ALBERTA INC.
+
+SPDX-License-Identifier: AGPL-3.0-or-later
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Licences &amp; credits — DogEar</title>
+<meta name="description" content="Who owns the technology inside DogEar: DogEar is owned by 2351485 ALBERTA INC.; the components it is built with belong to their own owners and are used under their own licences.">
+<meta name="theme-color" content="#081322">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" type="image/png" href="/icons/icon-192.png">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="/">
+    <img src="/icons/icon-192.png" alt="" width="34" height="34">
+    <span>DogEar</span>
+  </a>
+  <nav>
+    <a href="/">The app</a>
+    <a href="/terms">Terms</a>
+    <a href="/releases">Release log</a>
+  </nav>
+</header>
+<main>
+  <h1>Licences &amp; credits</h1>
+  <p class="lede">DogEar is owned by 2351485 ALBERTA INC. We built
+    DogEar — but we did not build everything inside it. The technology
+    below belongs to the people and projects named here. It is not
+    ours, and DogEar uses each piece under its own licence.</p>
+
+  <h2>DogEar itself</h2>
+  <p>© 2026 2351485 ALBERTA INC. DogEar&rsquo;s own code is licensed
+    under the GNU Affero General Public License, version 3 or any
+    later version (AGPL-3.0-or-later).</p>
+  <p>The reading engine, <strong>reader-core</strong> (version 0.4.0),
+    is our own work, published under the Apache License 2.0.</p>
+
+  <h2>Reading your documents (built into the app)</h2>
+  <p><strong>PDF.js</strong> 6.4.299 — reads PDF files. © Mozilla
+    Foundation. Apache License 2.0.</p>
+  <p><strong>Mammoth</strong> 1.13.0 — reads Word (.docx) documents.
+    © Michael Williamson. BSD 2-Clause License.</p>
+  <p><strong>JSZip</strong> 3.10.2 — opens EPUB books and zip-based
+    files. © Stuart Knightley. Dual-licensed under the MIT License or
+    the GNU General Public License v3. JSZip bundles
+    <strong>pako</strong>, released under the MIT License.</p>
+  <p><strong>TweetNaCl.js</strong> 1.0.3 — checks licence keys.
+    Released into the public domain (Unlicense). Dmitry Chestnykh,
+    Devi Mandiri.</p>
+
+  <h2>Voice (downloaded only if you choose it)</h2>
+  <p><strong>Whisper</strong> speech-recognition models — Tiny, Base,
+    Small, Medium and Large. Whisper is by OpenAI, under the MIT
+    License. DogEar downloads the ONNX conversions published by
+    Xenova; each model shows its own licence on the shelf before you
+    download it.</p>
+  <p><strong>Kokoro-82M</strong> — the voice that reads to you, when
+    you use the voice pack. Apache License 2.0; DogEar uses the ONNX
+    edition published by onnx-community.</p>
+  <p><strong>Transformers.js</strong> 3.8.1 (Hugging Face) — runs the
+    voice models on your device. Apache License 2.0.</p>
+  <p><strong>ONNX Runtime Web</strong> (Microsoft) — the engine under
+    the models. MIT License.</p>
+
+  <h2>The full texts</h2>
+  <p>The complete licence texts ship with DogEar&rsquo;s source, in
+    its LICENSES folder, and each component&rsquo;s declaration is in
+    its REUSE.toml. If you believe a credit on this page is wrong,
+    tell us through <em>Report a problem</em> in the app and we will
+    fix it.</p>
+</main>
+<footer>
+  <p>Owned by 2351485 ALBERTA INC.</p>
+</footer>
+</body>
+</html>

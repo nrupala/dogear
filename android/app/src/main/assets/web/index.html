@@ -11,9 +11,14 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 <title>DogEar — hear your documents</title>
 <meta name="description" content="DogEar reads your documents aloud. Free, no account, and your documents stay on this device.">
 <meta name="theme-color" content="#081322">
+<meta name="dogear-version" content="1.7.1">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" type="image/png" href="/icons/icon-192.png">
 <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="DogEar">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="stylesheet" href="/reader-core.css">
 <link rel="stylesheet" href="/app.css">
 </head>
@@ -25,11 +30,13 @@ SPDX-License-Identifier: AGPL-3.0-or-later
   </a>
   <nav>
     <a href="/privacy">Privacy</a>
+    <a href="/terms">Terms</a>
     <a href="/releases">Release log</a>
     <button id="aboutBtn" class="navbtn" type="button">About</button>
     <button id="installBtn" class="install" type="button" hidden>Install app</button>
   </nav>
 </header>
+<p id="iosInstallHint" class="install-hint" hidden>On iPhone or iPad: tap <strong>Share</strong>, then <strong>Add to Home Screen</strong> — DogEar then opens full screen, like an app.</p>
 
 <main>
   <!-- ============ home ============ -->
@@ -39,8 +46,11 @@ SPDX-License-Identifier: AGPL-3.0-or-later
       browser, and keeps your place — so you can pick up right where you
       stopped, on this device.</p>
     <p class="cost"><strong>Free — 1 hour of listening every day.</strong>
-      No account. Your documents stay on this device. Listening beyond
-      that is a single one-time unlock, never a subscription.</p>
+      The free version is fully functional — the complete reader,
+      an hour a day. No account. Your documents stay on this device.
+      Beyond that,
+      unlock for <strong>US$24.99</strong> flat — one payment, and
+      DogEar stays yours for life.</p>
 
     <p id="speechWarn" class="warn" role="alert" hidden>
       <strong>This browser can&rsquo;t read aloud.</strong> It has no speech
@@ -116,10 +126,22 @@ SPDX-License-Identifier: AGPL-3.0-or-later
     <section id="planBox" class="panel" aria-label="Your listening plan">
       <p id="planState">Your plan: 1 hour of listening free every day.</p>
       <button id="unlockBtn" class="primary" type="button" hidden>Unlock DogEar — one payment of US$24.99</button>
+      <button id="webBuyBtn" class="primary" type="button" hidden>Unlock - US$24.99 one-time</button>
+      <p id="webBuyFallback" class="fine" hidden>Online purchase opens
+        shortly - email <a href="mailto:info@aimlds.org?subject=DogEar%20unlock">info@aimlds.org</a>
+        to buy now.</p>
       <p id="planWebNote" class="fine" hidden>The one-time unlock is sold
-        inside the DogEar app on Google Play. If you have a licence key,
-        enter it here — it unlocks this web version the same way,
-        unlimited listening included.</p>
+        here on the web (you get a licence key) and inside the DogEar app
+        on Google Play. If you have a licence key, enter it here — it
+        unlocks this web version the same way, unlimited listening
+        included.</p>
+      <p id="webBuyDisclosure" class="fine" hidden>When you buy or
+        activate a licence, we keep a licence record — your email, the
+        payment reference, the licence, and which device activated it —
+        so we can resend your key, prevent abuse, and help you. It is a
+        licence record, not usage tracking: your documents, reading and
+        listening counts never leave this device. See
+        <a href="/privacy">Privacy</a>.</p>
       <p class="msg" id="planMsg" role="status"></p>
       <div id="tipBox" hidden>
         <p class="fine">DogEar is a small, independent app. If it earns
@@ -200,7 +222,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
       This document is yours — read it on screen as long as you like,
       and everything in your library stays exactly where it is.
       Listening to new documents starts again tomorrow, or right
-      away with the one-time unlock.
+      away with the unlock.
       <button id="capUnlockBtn" class="primary" type="button" hidden>Unlock DogEar — one payment of US$24.99</button>
       <p class="msg" id="capMsg" role="status"></p>
     </div>
@@ -288,6 +310,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
       <div class="btnrow">
         <button id="voiceTalkBtn" class="primary" type="button" hidden>Talk to DogEar</button>
       </div>
+      <p id="micState" class="fine" role="status">Microphone off</p>
       <progress id="voiceProgress" max="100" value="0" hidden></progress>
       <p class="msg" id="voiceMsg" role="status"></p>
       <p id="voiceHeard" class="fine" hidden></p>
@@ -372,6 +395,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
       books, files — in your device&rsquo;s own voices, and keeps your
       place so you can pick up where you stopped. It is built by
       2351485 ALBERTA INC., a small independent maker.</p>
+    <p>DogEar on the web: <a href="https://getdogear.app">getdogear.app</a></p>
 
     <h2>How DogEar is paid for</h2>
     <p>Every day includes <strong>1 hour of listening free</strong>
@@ -380,7 +404,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
       you have started can always be finished — DogEar never stops
       in the middle. Beyond the free hour, one payment of
       <strong>US$24.99</strong> unlocks unlimited listening for good.
-      There is no subscription and there never will be. A DogEar
+      It is yours for life — one payment, no subscription. A DogEar
       licence key, if you have one, unlocks this device the same way.</p>
     <p id="aboutPlanState"></p>
 
@@ -388,7 +412,13 @@ SPDX-License-Identifier: AGPL-3.0-or-later
     <p>There is no DogEar account. Your documents and your place in
       them live only on this device, and nothing about your reading
       is tracked. The full story is on the <a href="/privacy">Privacy</a>
-      page.</p>
+      page, and the terms are on the <a href="/terms">Terms</a> page.</p>
+
+    <h2>Licences &amp; credits</h2>
+    <p>DogEar is ours; the technology inside it is not all ours. The
+      full list — every component, who owns it, and the licence it is
+      used under — is on the <a href="/licences">Licences &amp;
+      credits</a> page.</p>
 
     <h2>Two-way voice (your choice of model, an optional download)</h2>
     <p>If you unlock DogEar, you can also talk to it. Speech
@@ -458,8 +488,42 @@ SPDX-License-Identifier: AGPL-3.0-or-later
     <button id="repSend" class="primary" type="button">Send this report</button>
     <p class="msg" id="repMsg" role="status"></p>
 
+    <h2>Help &amp; diagnostics</h2>
+    <p>The <a href="/help">Help page</a> explains listening, Talk,
+      notes and settings, and what to try when something goes wrong.
+      If DogEar misbehaves, the Diagnostics page shows what the app
+      itself recorded — its own operational facts, never your
+      documents — and lets you send that record to us.</p>
+    <p><button id="diagBtn" class="ghost" type="button">Open Diagnostics</button></p>
+
     <p class="fine">DogEar web app, app version <span id="appVersion">—</span> ·
       reading engine reader-core <span id="engineVersion">—</span></p>
+  </section>
+
+  <!-- ============ diagnostics ============ -->
+  <section id="diagView" hidden>
+    <button id="diagBackBtn" class="ghost" type="button">&larr; About</button>
+    <h1>Diagnostics</h1>
+    <p class="lede">What DogEar itself recorded about how it is
+      running on this device. This is the app&rsquo;s operational
+      record only — versions, capability states, event outcomes and
+      crash traces. It never contains your documents, your notes or
+      anything you read or said.</p>
+    <h2>State</h2>
+    <pre id="diagState" class="diagbox"></pre>
+    <h2>Recent events</h2>
+    <pre id="diagLog" class="diagbox"></pre>
+    <h2>Crash records</h2>
+    <pre id="diagCrashes" class="diagbox"></pre>
+    <h2>Send it to us</h2>
+    <p>One file holds the whole record above. Download it, or send
+      it to the developer: sending opens your share sheet or your
+      email app addressed to us — DogEar itself sends nothing, and
+      nothing leaves this device until you fire that send.</p>
+    <p>
+      <button id="diagExportBtn" class="ghost" type="button">Download diagnostics bundle</button>
+      <button id="diagSendBtn" class="primary" type="button">Send to developer</button>
+    </p>
   </section>
 </main>
 
@@ -470,12 +534,13 @@ SPDX-License-Identifier: AGPL-3.0-or-later
     exception: if you send an improvement request or a problem
     report from the About page, the words you type there are sent
     to us, and the page says so before you send.)</p>
-  <p>Owned by <a href="https://nrupalakolkar.com" target="_blank" rel="noopener">Nrupal Akolkar</a> ·
-    Built with <a href="https://muse.ai/join" target="_blank" rel="noopener">Muse by Meta</a>.</p>
+  <p>Owned by 2351485 ALBERTA INC.</p>
+  <p>DogEar on the web: <a href="https://getdogear.app">getdogear.app</a></p>
 </footer>
 
 <script src="/reader-core.js"></script>
 <script src="/native-bridge.js"></script>
+<script src="/evidence.js"></script>
 <script src="/vendor/nacl.min.js"></script>
 <script src="/licence.js"></script>
 <script src="/ingest.js"></script>
@@ -484,9 +549,11 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 <script src="/billing.js"></script>
 <script src="/retrieval.js"></script>
 <script src="/voicepack.js"></script>
+<script src="/noise-suppress.js"></script>
 <script src="/voicefx.js"></script>
 <script src="/ttspack.js"></script>
 <script src="/speaker.js"></script>
+<script src="/mediasession.js"></script>
 <script src="/selfmodel.js"></script>
 <script src="/app.js"></script>
 </body>

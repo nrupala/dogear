@@ -120,9 +120,13 @@
      EVERYTHING the app can gate — the formats and the daily
      listening meter alike. It is a plan name the issuer mints,
      checked here like any other payload field: the signature over
-     the payload is what makes it true, never the claim alone. */
+     the payload is what makes it true, never the claim alone.
+     'dogear_unlock' is the paid web licence (issue #25): the same
+     US$24.99 unlock the Play purchase gives, minted by the worker's
+     Stripe webhook in this exact token format. */
   function unlocksAll(payload) {
-    return !!payload && payload.plan === 'owner-super-user';
+    return !!payload && (payload.plan === 'owner-super-user' ||
+      payload.plan === 'dogear_unlock');
   }
 
   window.DogEarLicence = {
