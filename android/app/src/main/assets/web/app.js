@@ -333,11 +333,72 @@
      on this device. It unlocks the document formats — PDF, EPUB,
      Word, HTML files. Free formats (paste, links, .txt, .md) never
      look at it. Verification is local: this browser checks the
-     signature itself; the key is never sent anywhere. If the
-     licence module failed to load, gated formats stay locked and
-     say so — fail closed, never silent. */
+     signature itself, and premium never depends on the network.
+     One disclosed exception (see Privacy, "Web purchases and your
+     licence record"): when a licence verifies on a device for the
+     first time, the app tells our server once — the licence, a
+     random device identifier kept on this device, the platform and
+     the app version — so the activation is recorded against the
+     licence. That call is fire-and-forget: if it fails, nothing
+     changes here. No document, reading or listening data is ever
+     in it. If the licence module failed to load, gated formats
+     stay locked and say so — fail closed, never silent. */
   var LICENCE_KEY = 'dogearapp:licence:v1';
+  var DEVICE_ID_KEY = 'dogearapp:device:v1';
+  var ACTIVATED_KEY = 'dogearapp:activated:v1';
   var licencePayload = null; // verified payload, or null
+
+  function deviceId() {
+    var id = null;
+    try { id = localStorage.getItem(DEVICE_ID_KEY); } catch (e) {}
+    if (!id) {
+      var bytes = new Uint8Array(16);
+      try {
+        (window.crypto || {}).getRandomValues
+          ? window.crypto.getRandomValues(bytes)
+          : bytes.forEach(function (_, i) { bytes[i] = Math.floor(Math.random() * 256); });
+      } catch (e) {
+        bytes.forEach(function (_, i) { bytes[i] = Math.floor(Math.random() * 256); });
+      }
+      id = Array.prototype.map.call(bytes, function (b) {
+        return ('0' + b.toString(16)).slice(-2);
+      }).join('');
+      try { localStorage.setItem(DEVICE_ID_KEY, id); } catch (e) {}
+    }
+    return id;
+  }
+
+  /* Record this device's activation of the licence, once per
+     device per licence. Fire-and-forget by design: the answer is
+     never awaited and a failure is silent — premium stands on the
+     signature alone, offline included. The marker is the sha256 of
+     the licence token, so a different licence activates afresh. */
+  function noteLicenceActivation(token) {
+    try {
+      if (typeof fetch !== 'function' || !window.crypto || !window.crypto.subtle) return;
+      window.crypto.subtle.digest('SHA-256', new TextEncoder().encode(token))
+        .then(function (buf) {
+          var mark = Array.prototype.map.call(new Uint8Array(buf), function (b) {
+            return ('0' + b.toString(16)).slice(-2);
+          }).join('');
+          var seen = null;
+          try { seen = localStorage.getItem(ACTIVATED_KEY); } catch (e) {}
+          if (seen === mark) return;
+          try { localStorage.setItem(ACTIVATED_KEY, mark); } catch (e) {}
+          fetch('/api/licence/activate', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              licence: token,
+              device: deviceId(),
+              platform: (navigator && (navigator.userAgentData && navigator.userAgentData.platform ||
+                navigator.platform)) || 'web',
+              appVersion: (typeof CFG !== 'undefined' && CFG && CFG.APP_VERSION) || null,
+            }),
+          }).catch(function () {});
+        }).catch(function () {});
+    } catch (e) {}
+  }
 
   function licenceAllows(kind) {
     return !!(window.DogEarLicence && licencePayload &&
@@ -372,8 +433,10 @@
     try { token = localStorage.getItem(LICENCE_KEY); } catch (e) {}
     if (token && window.DogEarLicence) {
       var res = window.DogEarLicence.verify(token);
-      if (res.ok) licencePayload = res.payload;
-      else {
+      if (res.ok) {
+        licencePayload = res.payload;
+        noteLicenceActivation(token);
+      } else {
         // A stored key that no longer verifies (expired, or the
         // signing key changed) is dropped, and the UI says the
         // licence is not active — never pretend otherwise.
@@ -397,6 +460,7 @@
       if (!res.ok) { setMsg($('licenceMsg'), res.reason, true); return; }
       try { localStorage.setItem(LICENCE_KEY, token); } catch (e) {}
       licencePayload = res.payload;
+      noteLicenceActivation(token);
       $('licenceInput').value = '';
       updateLicenceUI();
       refreshPlanUI();
@@ -457,7 +521,7 @@
       if (left <= 0) {
         state.textContent = 'You\u2019ve used your free hour for ' +
           'today. Listening to new documents starts again ' +
-          'tomorrow — or right away with the one-time unlock.';
+          'tomorrow — or right away with the unlock.';
       } else {
         state.textContent = 'Your plan: 1 hour of listening free ' +
           'every day. You\u2019ve used ' + fmtMinutes(meter.usedMinutes()) +
@@ -470,6 +534,12 @@
     if (cb) cb.hidden = !(available && !unlocked);
     var wn = $('planWebNote');
     if (wn) wn.hidden = !(!available && !unlocked);
+    var wb = $('webBuyBtn');
+    if (wb) wb.hidden = !(!available && !unlocked);
+    var wd = $('webBuyDisclosure');
+    if (wd) wd.hidden = !(!available && !unlocked);
+    var wf = $('webBuyFallback');
+    if (wf && (available || unlocked)) wf.hidden = true;
     var ap = $('aboutPlanState');
     if (ap) {
       ap.textContent = unlocked
@@ -497,7 +567,42 @@
     });
   }
 
+  /* Web purchase (issue #25): the worker opens a Stripe Checkout
+     Session and, once Stripe confirms payment, shows a signed
+     licence key; the user pastes it into the licence box like
+     any other key. The key is kept on file under the purchase
+     email, so a lost key is resent — the same key, not a new one.
+     Nothing here unlocks anything — only a licence that verifies
+     (licence.js) does. When billing is not switched on (503) the
+     button falls back to the email route. */
+  function doWebBuy() {
+    var msg = $('planMsg');
+    var fb = $('webBuyFallback');
+    if (typeof fetch !== 'function') { if (fb) fb.hidden = false; return; }
+    setMsg(msg, 'Opening secure checkout\u2026', false);
+    fetch('/api/checkout', { method: 'POST' }).then(function (r) {
+      return r.json().catch(function () { return null; }).then(function (d) {
+        if (r.ok && d && typeof d.url === 'string' &&
+            d.url.indexOf('https://checkout.stripe.com/') === 0) {
+          location.assign(d.url);
+          return;
+        }
+        if (r.status === 503 || (d && d.error === 'billing_not_configured')) {
+          setMsg(msg, '', false);
+          if (fb) fb.hidden = false;
+          return;
+        }
+        setMsg(msg, (d && d.message) || 'The checkout could not be opened just now. Nothing was charged.', true);
+      });
+    }).catch(function () {
+      setMsg(msg, 'The checkout could not be reached. Nothing was charged.', true);
+      if (fb) fb.hidden = false;
+    });
+  }
+
   function wirePlan() {
+    var wb = $('webBuyBtn');
+    if (wb) wb.addEventListener('click', doWebBuy);
     var ub = $('unlockBtn');
     if (ub) ub.addEventListener('click', function () { doUnlock($('planMsg')); });
     var cb = $('capUnlockBtn');
@@ -1602,6 +1707,66 @@
     });
   }
 
+  /* ------------- media session (OS media controls) ----------
+     The web counterpart of the native bridge's registerReader:
+     while a reader is seated, the OS media controls (lock
+     screen, headphone buttons, the browser's media hub) show
+     the document's title and drive THIS reader; when the
+     reader closes, the registration clears. Handlers look the
+     reader up at call time, so a rebuilt reader (a window
+     extension seats a fresh one) never leaves stale controls
+     behind. Registration serves both voice paths — the
+     controls work for the system voices too — but background
+     SURVIVAL is the pack voice's alone (see ttspack.js); the
+     user guide says exactly that, and nothing here claims
+     more. */
+  var mediaSession = null;
+  function getMediaSession() {
+    if (!mediaSession && window.DogEarMediaSession) {
+      mediaSession = window.DogEarMediaSession.create({});
+    }
+    return mediaSession;
+  }
+  function syncMediaSession(title) {
+    var ms = getMediaSession();
+    if (!ms) return;
+    if (!current || !current.reader) { ms.clear(); return; }
+    ms.setTrack({
+      title: title || 'DogEar', artist: 'DogEar', album: 'DogEar',
+    });
+    ms.setHandlers({
+      play: function () {
+        var r = current && current.reader;
+        if (r) { try { if (r.getState() !== 'playing') r.play(); } catch (e) {} }
+      },
+      pause: function () {
+        /* The reader's one play control toggles: pressing it
+           while playing IS the pause. */
+        var r = current && current.reader;
+        if (r) { try { if (r.getState() === 'playing') r.play(); } catch (e) {} }
+      },
+      previoustrack: function () {
+        var r = current && current.reader;
+        if (r) { try { r.previousParagraph(); } catch (e) {} }
+      },
+      nexttrack: function () {
+        var r = current && current.reader;
+        if (r) { try { r.nextParagraph(); } catch (e) {} }
+      },
+    });
+    mediaSessionState();
+  }
+  function mediaSessionState() {
+    var ms = getMediaSession();
+    if (!ms) return;
+    var st = null;
+    if (current && current.reader) {
+      try { st = current.reader.getState(); } catch (e) {}
+    }
+    ms.setState(st === 'playing' ? 'playing'
+      : st === 'paused' ? 'paused' : 'none');
+  }
+
   /* ------------- clarity: Now-listening bar (item 8) ----------
      Leaving for the library while listening keeps the session
      (showHome defers the teardown); this slim bar is the way
@@ -1625,6 +1790,10 @@
     return st === 'playing' || st === 'paused';
   }
   function refreshNowBar() {
+    /* Every reader state change funnels through here (both
+       readers' position reports land in this refresh), so the
+       OS controls' playback state syncs here too. */
+    mediaSessionState();
     var bar = $('nowBar');
     if (!bar) return;
     var read = $('readView');
@@ -2008,7 +2177,7 @@
         storageKey: null,   // the paragraph place below owns persistence here
         voiceURI: loadVoicePref(),
         speeds: READER_SPEEDS,
-        onPosition: function (pos) { onWindowPosition(pos); },
+        onPosition: function (pos) { micOffWhenReading(pos); onWindowPosition(pos); },
         onRangeEnd: function () {
           rangeMsgScope = null;
           setRangeMsg('That is the end of the part you chose. ' +
@@ -2045,6 +2214,7 @@
           { docId: id, placeKey: placeKey(id) });
       } catch (e) {}
     }
+    syncMediaSession(meta.title);
     renderMarks();
   }
   function globalPos(localPos) {
@@ -2232,6 +2402,7 @@
         voiceURI: loadVoicePref(),
         speeds: READER_SPEEDS,
         onPosition: function (pos) {
+          micOffWhenReading(pos);
           updatePlacePin(pos);
           saveReadPlace(id, pos.paragraph, pos.paragraphs);
           syncNavButtons(pos);
@@ -2284,6 +2455,7 @@
           { docId: id, placeKey: placeKey(id) });
       } catch (e) {}
     }
+    syncMediaSession(meta.title);
     renderMarks();
   }
   function closeReader() {
@@ -2294,6 +2466,10 @@
        2026-11-11: the mic must not stay hot beyond the talk
        it serves). */
     duplexStop();
+    duplexReadingLatched = false;
+    duplexDropStrikes = 0;
+    duplexInterrupts = 0;
+    duplexLatchNoted = false;
     if (extendTimer) { clearTimeout(extendTimer); extendTimer = null; }
     stopMeterWatch();
     if (window.DogEarBridge) {
@@ -2301,6 +2477,7 @@
     }
     if (current && current.reader) { try { current.reader.destroy(); } catch (e) {} }
     current = null;
+    syncMediaSession(); // no reader seated: the OS registration clears
     $('readerMount').innerHTML = '';
   }
   function showHome() {
@@ -2313,6 +2490,7 @@
     if (!readerSessionLive()) closeReader();
     $('readView').hidden = true;
     $('aboutView').hidden = true;
+    $('diagView').hidden = true;
     $('homeView').hidden = false;
     closeManageSheet();
     renderLibrary();
@@ -2357,6 +2535,9 @@
   var voiceRefreshSeq = 0;
   var ttsPack = null;         // DogEarTtsPack instance (bundled studio voices)
   var ttsInstalled = false;   // TTS pack files verified on this device
+  var ttsPartialBytes = 0;    // TTS pack bytes safely kept from an
+                              // interrupted download (a Continue,
+                              // not a restart, is the honest offer)
   var ttsDownloading = false;
   var ttsPackBytes = 0;       // registry size, for the picker entry
   var ttsRuntimeBytes = 0;    // shared runtime size, for the picker entry
@@ -2797,6 +2978,10 @@
            ended; if nothing else is sounding, the mic's
            warrant ends with it (duplexIdleStop, by duplexStop). */
         duplexIdleStop();
+        /* Build 13: if this answer displaced the reading, the
+           owed re-speak lands now — the moment the answer's
+           sound ends, never over it. */
+        settleDisplacedResume();
       });
       return true;
     }
@@ -2858,10 +3043,104 @@
     speakAloud(line);
   }
 
+  /* Build 13 (Director's device report, 2026-11-14): an
+     answer spoken while the reader was playing DESTROYS the
+     reader's in-flight chunk on every real transport — the
+     answer speaker opens with synth.cancel(), and a
+     cancelled utterance gets no end event (native bridge,
+     pack, Chrome alike). Reader-core's resume branch only
+     calls synth.resume(), which revives nothing, and its
+     state reads 'playing' over the corpse — so every
+     state-guarded resume (here, in onContinueEvent, in
+     spoken "continue") was a no-op, and only Stop followed
+     by Play, which re-speaks from idle, ever read again.
+     The fix is a flag, not a state read: an exchange that is
+     about to speak over the reading notes the kept chunk
+     here, and the resume points re-SPEAK that chunk through
+     seekToChunk instead of trusting the state string. The
+     vendored reader-core is untouched (its pin is
+     byte-identical across repos); the repair lives here. */
+  var readerDisplaced = false;
+  var readerDisplacedChunk = 0;
+  var pendingDisplacedResume = null; // chunk idx, owed while an answer sounds
+  function noteReaderDisplaced() {
+    if (!current || !current.reader) return;
+    var p = loadPlace(current.id);
+    readerDisplaced = true;
+    readerDisplacedChunk = p ? p.i : 0;
+  }
+  function performDisplacedResume(chunk) {
+    if (!current || !current.reader) return;
+    if (loadPlace(current.id)) {
+      /* seekToChunk paints its steering label over
+         #voiceAnswer — but the exchange's answer is what
+         belongs there: a resume is not a steering command,
+         and the listener's answer must not be erased by the
+         reading taking the floor back. Keep the answer;
+         take only the seek + replay. */
+      var ans = $('voiceAnswer');
+      var keptText = ans ? ans.textContent : null;
+      var keptHidden = ans ? ans.hidden : false;
+      seekToChunk(chunk, 'Continuing where you left off.',
+        { fromContinue: true });
+      if (ans && keptText !== null) {
+        ans.textContent = keptText;
+        ans.hidden = keptHidden;
+      }
+    }
+    if (current && current.reader &&
+        current.reader.getState() !== 'playing') {
+      try { current.reader.play(); } catch (e) {}
+    }
+    duplexStop();
+  }
+  function settleDisplacedResume() {
+    if (pendingDisplacedResume === null) return;
+    var chunk = pendingDisplacedResume;
+    pendingDisplacedResume = null;
+    /* A new Talk exchange began while the answer sounded
+       (its press cancelled the answer): that exchange owns
+       the resume now — hand the flag back to it. */
+    if (voiceListening || nativeCapturePending || voiceBusy) {
+      readerDisplaced = true;
+      readerDisplacedChunk = chunk;
+      return;
+    }
+    performDisplacedResume(chunk);
+  }
+
   function resumeIf(wasPlaying) {
+    /* Every answer exit is a mic exit (build 13, S2): the
+       monitor stops and an unasked-for native capture is
+       told to stop, whatever the reader does next. */
+    releaseMic();
+    if (readerDisplaced) {
+      var chunk = readerDisplacedChunk;
+      readerDisplaced = false;
+      /* resumeIf fires the moment speakAloud returns — the
+         answer is still SOUNDING, and re-speaking now would
+         cancel its first piece on the shared transport. The
+         resume is owed, not immediate: speakAloud's settle
+         hook performs it when the answer's sound ends. When
+         nothing is sounding (a stale/aborted answer, a
+         failure line already done), it performs at once. */
+      if (duplexSpeakerActive()) {
+        pendingDisplacedResume = chunk;
+        return;
+      }
+      performDisplacedResume(chunk);
+      return;
+    }
     if (wasPlaying && current && current.reader &&
         current.reader.getState() !== 'playing') {
       try { current.reader.play(); } catch (e) {}
+      /* Patch 11 scope rule (owner, 2026-11-12): listening is
+         scoped to the Talk exchange — the event belongs to
+         the Talk button, not to the app at large. The moment
+         reading takes the floor back, the exchange is over
+         and the monitor unlistens; it never rides the reading
+         as a global listener. To talk again, press Talk. */
+      duplexStop();
     }
   }
 
@@ -2915,6 +3194,9 @@
   }
 
   function runVoiceControl(action) {
+    /* A spoken control ends the exchange: the mic's warrant
+       ends with it (build 13, S2). */
+    releaseMic();
     var ans = $('voiceAnswer');
     ans.hidden = false;
     var r = current && current.reader;
@@ -2925,7 +3207,24 @@
     }
     var st = r.getState();
     if (action === 'play' || action === 'resume') {
+      /* Build 13: a spoken "continue" is the SAME intent as
+         the Continue button (S6) — when an answer displaced
+         the reading, the state string reads 'playing' over a
+         dead utterance and the guarded play() below is a
+         no-op; the kept chunk is re-spoken instead. */
+      if (readerDisplaced) {
+        var dchunk = readerDisplacedChunk;
+        readerDisplaced = false;
+        performDisplacedResume(dchunk);
+        ans.textContent = action === 'resume' ? 'Resumed.' : 'Listening.';
+        return;
+      }
       if (st !== 'playing') r.play();
+      /* A spoken "continue" ends the exchange the moment
+         the reading takes the floor (Director's ruling:
+         listening is Talk-scoped) — the monitor does not
+         ride the resumed reading. */
+      duplexStop();
       ans.textContent = action === 'resume' ? 'Resumed.' : 'Listening.';
     } else if (action === 'pause') {
       if (st === 'playing') r.play();  // play toggles
@@ -2956,15 +3255,25 @@
   }
 
   /* Beta.6 response units (R4). Every spoken answer is built
-     the same way — lead, content, offer — so a listener always
-     hears a complete unit, never a fragment:
-       refusal: the refusal + the document's own reason + an
-                offer that names what CAN be done;
-       quote:   the lead + the document's words + a closer
-                offering the natural next step;
+     the same way — lead, content, completion — so a listener
+     always hears a complete unit, never a fragment:
+       refusal: the refusal + the document's own reason + a
+                spoken close naming what CAN be asked instead;
+       quote:   the lead + the document's words + the closer
+                "That is what it says.";
        self:    the self-model's section (which ends with its
                 own offer);
-       unknown: the guidance, SPOKEN (it was shown-only).     */
+       unknown: the guidance, SPOKEN (it was shown-only).
+     Build 13 (Director's ruling, 2026-11-14): the spoken
+     continuation offer — the ask-me-something-else /
+     say-continue-to-keep-reading appendage — is DELETED
+     from every answer exit: it promised a spoken "continue"
+     that could not resume, and it appended itself to answers
+     that had already displaced the reading. The spoken answer ends
+     with the answer; when the reader was playing, reading
+     then resumes at the kept place on its own (the displaced
+     resume below). Guidance about what can be asked next
+     lives on the SCREEN, where it was always also shown. */
   function handleHeard(text, wasPlaying) {
     var heard = $('voiceHeard');
     if (heard) {
@@ -2977,6 +3286,13 @@
       runVoiceControl(intent.action);
       return;
     }
+    /* Whatever is spoken next in this exchange — answer,
+       refusal, self-model line, failure line — opens with
+       the speaker's cancel, which destroys the reader's
+       in-flight chunk when the reader was playing. Note the
+       kept chunk NOW, before any of it speaks, so the resume
+       points can re-speak it (build 13). */
+    if (wasPlaying) noteReaderDisplaced();
     var ans = $('voiceAnswer');
     /* R1: questions about the APP ITSELF route to the
        self-model, before the document is ever consulted —
@@ -3013,7 +3329,13 @@
           ' Ask me about something the document does cover \u2014 ' +
           'or say \u201ccontinue\u201d and I will keep reading.';
         ans.textContent = line;
-        speakAloud(line);
+        /* Build 13: the SPOKEN refusal ends with the answer —
+           the "say continue" offer is not spoken (its promise
+           was false in the ear). The screen above keeps the
+           full guidance, unchanged. */
+        speakAloud('I couldn\u2019t find that in this document. ' +
+          (res.refusal ? res.refusal.reason : '') +
+          ' Ask me about something the document does cover.');
         recordExchange(intent.text, line);
       } else {
         /* 1.7.0: if the listener named their own answer model,
@@ -3046,8 +3368,7 @@
               if (gen !== duplexGen) { resumeIf(wasPlaying); return; }
               answerAbort = null;
               ans.textContent = composed;
-              speakAloud(composed + ' Ask me something else ' +
-                'about it, or say \u201ccontinue\u201d to keep reading.');
+              speakAloud(composed);
               recordExchange(intent.text, composed);
               resumeIf(wasPlaying);
             }, function () {
@@ -3055,8 +3376,7 @@
               answerAbort = null;
               ans.textContent = 'From the document: \u201c' + res.quote + '\u201d';
               speakAloud('Here is what the document says. ' + res.quote +
-                ' That is what it says. Ask me something else about ' +
-                'it, or say \u201ccontinue\u201d to keep reading.');
+                ' That is what it says.');
               recordExchange(intent.text,
                 'From the document: \u201c' + res.quote + '\u201d');
               resumeIf(wasPlaying);
@@ -3065,8 +3385,7 @@
         }
         ans.textContent = 'From the document: \u201c' + res.quote + '\u201d';
         speakAloud('Here is what the document says. ' + res.quote +
-          ' That is what it says. Ask me something else about ' +
-          'it, or say \u201ccontinue\u201d to keep reading.');
+          ' That is what it says.');
         recordExchange(intent.text,
           'From the document: \u201c' + res.quote + '\u201d');
       }
@@ -3113,6 +3432,10 @@
   }
 
   function transcribeAndHandle(samples, wasPlaying) {
+    /* A failure line spoken from here displaces the reading
+       exactly as an answer does (build 13); the success path
+       re-notes the same chunk in handleHeard. */
+    if (wasPlaying) noteReaderDisplaced();
     setVoiceMsg('Heard you \u2014 working it out on this device\u2026', false);
     voice.transcribe(samples).then(function (tr) {
       if (!tr.ok || !tr.text) {
@@ -3160,6 +3483,10 @@
     var t = $('voiceTalkBtn');
     if (t) t.textContent = 'Talk to DogEar';
     var wasPlaying = pending ? pending.wasPlaying : !!ev.resumeAfter;
+    /* Any failure line spoken from here displaces the
+       reading like an answer does (build 13). */
+    if (wasPlaying) noteReaderDisplaced();
+    refreshMicIndicator();
     var samples = decodePcm16(ev.b64 || '');
     if (!samples) {
       sayFailure('What was recorded could not be read back \u2014 ' +
@@ -3194,12 +3521,16 @@
     var t = $('voiceTalkBtn');
     if (t) t.textContent = 'Talk to DogEar';
     var wasPlaying = pending ? pending.wasPlaying : !!ev.resumeAfter;
+    if (wasPlaying) noteReaderDisplaced();
+    refreshMicIndicator();
     sayFailure(CAPTURE_CLASS_COPY[ev['class']] || CAPTURE_CLASS_COPY.error);
     resumeIf(wasPlaying);
   }
 
   function onPlayerState(ev) {
-    nativeVoiceState = ev.voice || 'idle';
+    noteNativeVoiceState(ev.voice || 'idle');
+    enforceMicWarrant();
+    refreshMicIndicator();
     var line = $('nativeState');
     if (!line) return;
     var show = !!ev.docId;
@@ -3229,10 +3560,25 @@
        one case it was added for: the page has NO reading
        record at all (its storage lost the copy), where it
        re-seeds exactly as before. */
+    /* Continue is an exchange exit: the mic stops with it
+       (S6, build 13) — "when I hit continue the mic stops
+       and I start reading" (the Director's words). */
+    releaseMic();
     var rp = loadReadPlace(ev.docId);
     if (rp) {
       if (!current || current.id !== ev.docId) openDoc(ev.docId);
       if (!current || current.id !== ev.docId) return;
+      /* Build 13: when an answer displaced the reading, the
+         state string reads 'playing' over a dead utterance
+         and the guarded play() below never fires — re-speak
+         the kept chunk (the reader's own current chunk,
+         never the chunk this event carries). */
+      if (readerDisplaced) {
+        var keptChunk = readerDisplacedChunk;
+        readerDisplaced = false;
+        performDisplacedResume(keptChunk);
+        return;
+      }
       if (current.reader && current.reader.getState() !== 'playing') {
         try { current.reader.play(); } catch (e) {}
       }
@@ -3249,6 +3595,12 @@
     }
     if (!current || current.id !== ev.docId) openDoc(ev.docId);
     if (!current || current.id !== ev.docId) return;
+    if (readerDisplaced) {
+      var keptChunk2 = readerDisplacedChunk;
+      readerDisplaced = false;
+      performDisplacedResume(keptChunk2);
+      return;
+    }
     seekToChunk(ev.chunk || 0, 'Continuing where you left off.',
       { fromContinue: true });
     if (current.reader && current.reader.getState() !== 'playing') {
@@ -3454,6 +3806,7 @@
       if (prog) prog.hidden = true;
       if (r.ok) {
         ttsInstalled = true;
+        ttsPartialBytes = 0;
         ttsRuntimePresent = true; // the download brought it (or it was here)
         saveVoicePref(window.DogEarTtsPack.voiceUri('af_heart'));
         setVoiceMsg('The DogEar voice pack is on this device. ' +
@@ -3463,6 +3816,16 @@
         onTtsPackStateChanged();
       } else {
         setVoiceMsg(r.reason, !r.cancelled);
+        /* Refresh the kept-bytes standing at once, so the
+           picker offers Continue (with the amount already on
+           the device) instead of a fresh Download — the
+           download resumes from those bytes. */
+        if (ttsPack) {
+          ttsPack.status().then(function (s) {
+            ttsPartialBytes = (s && s.partialBytes) || 0;
+            refreshVoicePicker();
+          }).catch(function () {});
+        }
       }
       refreshVoicePicker();
       refreshVoicePanel();
@@ -3503,6 +3866,9 @@
         ttsPack.voices.forEach(function (v) {
           addOpt(pg, v.voiceURI, v.label + ' (' + v.lang + ')');
         });
+      } else if (ttsPartialBytes > 0) {
+        addOpt(pg, 'pack:install', 'Continue the DogEar voice pack download \u2014 ' +
+          fmtMB(ttsPartialBytes) + ' already on this device \u2014 free');
       } else {
         addOpt(pg, 'pack:install', 'Download the DogEar voice pack' +
           ttsDownloadSizeNote() + ' \u2014 free');
@@ -4430,6 +4796,201 @@
      time duplex actually arms, so a later refusal (a device
      change, headphones unplugged) is told again. */
   var duplexOffNoted = false;
+  /* Patch 11 (owner-found on device, 2026-11-12): the monitor
+     hearing the READING itself. On the owner's phone the
+     reading voice plays outside the WebView's echo path, so
+     the onset fires on DogEar's own sentences and a degraded
+     fragment of the prose can slip the echo filter, land in
+     handleHeard as an unknown or a "question", and get a
+     SPOKEN interruption — one sentence of reading, one
+     fallback line, forever. The counters below are the
+     structural answer: non-command, non-question speech
+     heard DURING reading is dropped silently (it is the
+     reading, not the listener), and repeated trips switch
+     the monitor off for the rest of that reading, said once
+     in the voice line. Reset when the reader closes. */
+  var duplexReadingLatched = false;
+  var duplexDropStrikes = 0;
+  var duplexInterrupts = 0;
+  var duplexLatchNoted = false;
+  /* The microphone's in-use state, exposed for assertion
+     (Director's formulation, 2026-11-12): the acceptance
+     probe needs no device and no real mic — it reads THIS
+     state under each condition (normal playback running;
+     Talk ended and reading resumed) and asserts NOT IN
+     USE. The mic should stop being in use once it is
+     done; the in-use flag under its conditions is the
+     whole check. The read is the recognizer's own state
+     wherever a handle exists — its live audio tracks —
+     not bookkeeping alone: a held monitor whose tracks
+     still live reports in-use even if a stop was already
+     requested, and a start still in flight counts as in
+     use until it settles stopped or live. */
+  function micInUse() {
+    if (duplexStarting) return true;
+    if (duplexMon) {
+      return typeof duplexMon.inUse === 'function'
+        ? duplexMon.inUse() : true;
+    }
+    if (voiceListening) {
+      return typeof voiceListening.inUse === 'function'
+        ? voiceListening.inUse() : true;
+    }
+    if (nativeVoiceState === 'listening') return true;
+    return false;
+  }
+  window.DogEarMicState = function () {
+    return micInUse() ? 'in-use' : 'off';
+  };
+  /* Build 13 (Director's device report, 2026-11-14 20:22
+     MST): on his phone the microphone stayed HOT after a
+     Talk answer until Stop was pressed, sometimes twice.
+     The page-side mechanism: the only settle-time mic logic
+     governed the duplex MONITOR (duplexStop /
+     duplexIdleStop) — with barge-in off that monitor never
+     exists — while the native capture's stop verb is issued
+     only inside onTalk, and the page nulls its capture
+     handle the moment the captured audio arrives
+     (onCapturedAudio). From then on nothing in the page ever
+     tells the core to stop, whatever the core does next: if
+     PlayerCore holds its capture open, or re-enters
+     'listening' for a follow-up after the answer (the spoken
+     offer invited exactly that), the mic stays hot with no
+     page-side owner — while the core's state reports keep
+     arriving (onPlayerState) and micInUse() could SEE the
+     hot mic the whole time. It had no hand on the stop verb.
+     releaseMic() is that hand, called at every exchange exit
+     (answer settle via resumeIf, Continue, spoken controls,
+     backgrounding via dropMic): the monitor stops, and a
+     native capture the page did not ask for — no capture
+     outstanding, yet the core reports 'listening' — is told
+     to stop, with a short re-check while the settle lands,
+     because the core's re-entry rides the answer's own end.
+     The re-check window is deliberately short (4 x 500 ms):
+     the page cannot tell a core re-entry from a fresh Talk
+     press on the native bar, and a wanted capture must never
+     be fought longer than the settle takes. PlayerCore
+     itself is native code outside this tree; what is fixed
+     here is everything the page controls. */
+  var micGuardTimer = null;
+  function stopUnsolicitedNativeCapture() {
+    if (nativeCaptureAvailable() && nativeVoiceState === 'listening' &&
+        !nativeCapturePending && !voiceListening) {
+      try { window.DogEarNative.stopCapture(); } catch (e) {}
+    }
+  }
+  function releaseMic() {
+    duplexStop();
+    stopUnsolicitedNativeCapture();
+    if (!micGuardTimer) {
+      var ticks = 0;
+      micGuardTimer = setInterval(function () {
+        ticks++;
+        /* A deliberate capture owns the mic now: stand down
+           and never fight it. */
+        if (nativeCapturePending || voiceListening || ticks > 4) {
+          clearInterval(micGuardTimer);
+          micGuardTimer = null;
+          return;
+        }
+        stopUnsolicitedNativeCapture();
+        refreshMicIndicator();
+      }, 500);
+    }
+    refreshMicIndicator();
+  }
+  /* Build 15 (Director's hot-mic defect, 2026-11-20): the
+     STANDING warrant guard. releaseMic above watches a
+     two-second window after an exchange ends; a capture that
+     enters 'listening' outside that window — late, or with no
+     exchange ever ending on the page — had no owner, and the
+     microphone stayed hot until Stop, sometimes pressed twice.
+     This guard owns the whole life of the page. It tracks when
+     the core's reported 'listening' began, and a listening that
+     has lasted longer than any legitimate capture can (the
+     native capture's own cap is 20 s; the bound here is 30 s)
+     while the page holds NO capture warrant is stopped — and
+     re-stopped every bound for as long as the mismatch
+     persists, never given up on. A deliberate capture, the
+     page's own or one started on the native bar, is YOUNG
+     while it is legitimate, so the guard never fights one:
+     age is measured from when this listening began, not from
+     any exchange. The core carries the matching bound from
+     its side (PlayerCore's capture deadline, build 15); this
+     is the page-side half of the same guarantee, for a core
+     whose state reports arrive but whose deadline somehow
+     did not fire. */
+  var nativeListeningSince = null;
+  var MIC_WARRANT_MAX_MS = 30000;
+  function micWarrantHeld() {
+    return !!(voiceListening || nativeCapturePending || voiceBusy ||
+      duplexMon || duplexStarting);
+  }
+  function noteNativeVoiceState(state) {
+    if (state !== nativeVoiceState && window.DogEarEvidence) {
+      try { window.DogEarEvidence.log('mic', { state: String(state) }); } catch (e) {}
+    }
+    if (state === 'listening') {
+      if (nativeVoiceState !== 'listening' || nativeListeningSince === null) {
+        nativeListeningSince = Date.now();
+      }
+    } else {
+      nativeListeningSince = null;
+    }
+    nativeVoiceState = state;
+  }
+  function enforceMicWarrant() {
+    if (nativeVoiceState !== 'listening') return;
+    if (!nativeCaptureAvailable()) return;
+    if (nativeListeningSince === null) {
+      nativeListeningSince = Date.now();
+      return;
+    }
+    if (micWarrantHeld()) return;
+    if (Date.now() - nativeListeningSince < MIC_WARRANT_MAX_MS) return;
+    try { window.DogEarNative.stopCapture(); } catch (e) {}
+    /* Re-arm rather than give up: if that stop did not take,
+       the guard fires again after another bound. */
+    nativeListeningSince = Date.now();
+    refreshMicIndicator();
+  }
+  var micWarrantTimer = null;
+  function startMicWarrantGuard() {
+    if (micWarrantTimer) return;
+    micWarrantTimer = setInterval(enforceMicWarrant, 5000);
+  }
+  /* S8's visible half (the Director asked for it by name,
+     2026-11-14: he cannot debug what he cannot see): the mic
+     state is SHOWN on the Talk panel in plain words, driven
+     by the same micInUse() the probe reads — never a second,
+     cosmetic state. Refreshed at every capture transition
+     the page knows about, including the native core's own
+     state reports (onPlayerState) — a state the page did
+     not cause is shown the moment the core reports it. */
+  function refreshMicIndicator() {
+    var el = $('micState');
+    if (!el) return;
+    var on = micInUse();
+    el.textContent = on ? 'Listening \u2014 microphone on' : 'Microphone off';
+    el.classList.toggle('mic-on', on);
+  }
+  function duplexInterrogative(text) {
+    var s = String(text || '').trim().toLowerCase();
+    return /\?$/.test(s) ||
+      /^(what|who|whom|whose|when|where|why|how|which|is|are|was|were|do|does|did|can|could|should|would|tell me)\b/
+        .test(s);
+  }
+  function duplexLatchOff() {
+    if (duplexReadingLatched) return;
+    duplexReadingLatched = true;
+    duplexStop();
+    if (!duplexLatchNoted) {
+      duplexLatchNoted = true;
+      setVoiceMsg('Duplex listening is off for this reading ' +
+        '\u2014 it kept hearing the reading itself. Tap Talk ' +
+        'any time to ask a question.', false);
+    }
+  }
   /* If an onset is followed by no words at all (a cough, a
      door, a false trigger), the reading it paused resumes on
      this timer instead of sitting paused forever. Any
@@ -4480,7 +5041,7 @@
         var pos = current.reader.getPosition();
         var paras = current.reader.getParagraphs();
         if (paras && pos) {
-          for (var k = pos.paragraph - 1; k <= pos.paragraph + 1; k++) {
+          for (var k = pos.paragraph - 2; k <= pos.paragraph + 2; k++) {
             if (paras[k] && paras[k].text) {
               sources.push({ text: paras[k].text, verbatim: true });
             }
@@ -4539,6 +5100,7 @@
     return false;
   }
   function duplexOnOnset() {
+    if (duplexReadingLatched) return;
     if (duplexSpeakerActive()) {
       try { window.DogEarSpeaker.default().cancel(); } catch (e) {}
       if (packSpeaker) { try { packSpeaker.cancel(); } catch (e) {} }
@@ -4582,9 +5144,39 @@
       if (wasPlaying) resumeIf(true);
       return;
     }
+    if (wasPlaying && !duplexReadingLatched) {
+      /* Heard DURING reading (patch 11): only a control
+         command, or speech actually shaped like a question,
+         may interrupt the reading out loud. Anything else is
+         the reading's own echo arriving degraded — drop it
+         silently and give the reading back. The spoken
+         "I heard that, but I don't know how" fallback belongs
+         to the deliberate Talk path, never to the monitor
+         during a reading. */
+      var intent = null;
+      try {
+        intent = (voice && voice.parseIntent)
+          ? voice.parseIntent(text) : null;
+      } catch (e) {}
+      var isControl = !!(intent && intent.type === 'control');
+      if (!isControl && !duplexInterrogative(text)) {
+        duplexDropStrikes++;
+        if (duplexDropStrikes >= 2) duplexLatchOff();
+        resumeIf(true);
+        return;
+      }
+      if (!isControl) {
+        /* Even genuine questions are counted: three spoken
+           interruptions in one reading means the monitor is
+           hurting the listening more than helping it. */
+        duplexInterrupts++;
+        if (duplexInterrupts >= 3) duplexLatchOff();
+      }
+    }
     handleHeard(text, wasPlaying);
   }
   function duplexOnPartial(text) {
+    if (duplexReadingLatched) return;
     if (!text || isEchoText(text)) return;
     if (duplexResumeTimer) {
       clearTimeout(duplexResumeTimer);
@@ -4594,8 +5186,50 @@
     if (duplexBufTimer) clearTimeout(duplexBufTimer);
     duplexBufTimer = setTimeout(duplexFlush, 1200);
   }
+  /* The Director's scope rule as an invariant (2026-11-12):
+     reading playing ⇒ the microphone is off. Every reader
+     reports its state through onPosition on every transition
+     AND every chunk advance, so this one check — called from
+     both readers' position handlers — enforces the rule on
+     every road into 'playing': the Listen button, Resume, a
+     spoken "continue", a seek that replays, a window rebuild
+     that keeps playing. A rule enforced at one caller is not
+     enforced; patch 11 enforced it at resumeIf only, and the
+     monitor remnant rode the reading through every other
+     road (Director's device, 2026-11-12 13:57 MST). */
+  function micOffWhenReading(pos) {
+    if (pos && pos.state === 'playing') duplexStop();
+  }
+  /* Owner rule (2026-11-14): the microphone is hot ONLY while
+     it is listening to the user's Talk, never while DogEar
+     forms or speaks an answer. Barge-in (the always-ready
+     monitor) is therefore off. The code stays, behind this
+     switch, so it can be restored deliberately. */
+  var DUPLEX_BARGE_IN = false;
   function duplexStart() {
+    if (!DUPLEX_BARGE_IN) {
+      /* Barge-in is off by the owner rule, and the
+         self-disable is SAID, in plain words, once —
+         the same visible floor the refusal path below
+         has always announced (Lane 3): a silent
+         fallback reads as a broken feature, not a
+         designed one. */
+      if (!duplexOffNoted) {
+        duplexOffNoted = true;
+        setVoiceMsg('Duplex listening is off, so DogEar ' +
+          'stays turn-based: it listens only when you ' +
+          'tap Talk.', false);
+      }
+      return;
+    }
     if (!voice || duplexMon || duplexStarting) return;
+    /* Director's defect, 2026-11-12: never arm over a
+       playing reader. The monitor exists for the Talk
+       exchange, and the exchange never runs while the
+       reading plays — an arm attempted in that state is a
+       bug's footprint, refused here at the arm site itself. */
+    if (current && current.reader &&
+        current.reader.getState() === 'playing') return;
     if (!voice.startDuplexMonitor || !voice.engineReady ||
         !voice.engineReady()) return;
     duplexStarting = true;
@@ -4642,6 +5276,10 @@
   }
   function duplexStop() {
     duplexWanted = false;
+    if (duplexIdleTimer) {
+      clearInterval(duplexIdleTimer);
+      duplexIdleTimer = null;
+    }
     if (duplexMon) {
       try { duplexMon.stop(); } catch (e) {}
       duplexMon = null;
@@ -4656,6 +5294,7 @@
     }
     duplexBuf = '';
     duplexPausedReader = false;
+    refreshMicIndicator();
   }
   /* The mic's warrant is the sound it guards. When a spoken
      answer has ended and nothing else is sounding — the
@@ -4666,13 +5305,45 @@
      what I talk to it"). A follow-up question re-arms the
      monitor when its answer forms or speaks, exactly as the
      first question's did. */
+  var duplexIdleTimer = null;
   function duplexIdleStop() {
     if (voiceListening) return;
-    try {
-      if (current && current.reader &&
-          current.reader.getState() === 'playing') return;
-    } catch (e) {}
-    if (duplexSpeakerActive()) return;
+    /* Patch 11: a playing reader no longer extends the
+       microphone's warrant — the warrant is the Talk
+       exchange, and it ends when the talking does. */
+    if (duplexSpeakerActive()) {
+      /* Director's defect, 2026-11-12: a streaming voice
+         settles its speak job while its last audio is still
+         playing out, so the speaker can still read active at
+         settle time. The mic's warrant ends with the SOUND,
+         not with the promise — re-check until the sound is
+         actually over, then stop. The old code deferred here
+         and nothing ever re-checked, leaving a live monitor
+         with no owner. Bounded: the timer clears itself
+         after 15 s, and duplexStop clears it too. */
+      if (!duplexIdleTimer) {
+        duplexIdleTimer = setInterval(function () {
+          if (!duplexMon && !duplexStarting) {
+            clearInterval(duplexIdleTimer);
+            duplexIdleTimer = null;
+            return;
+          }
+          if (voiceListening) return;
+          if (!duplexSpeakerActive()) {
+            clearInterval(duplexIdleTimer);
+            duplexIdleTimer = null;
+            duplexStop();
+          }
+        }, 500);
+        setTimeout(function () {
+          if (duplexIdleTimer) {
+            clearInterval(duplexIdleTimer);
+            duplexIdleTimer = null;
+          }
+        }, 15000);
+      }
+      return;
+    }
     duplexStop();
   }
   /* The app leaving the foreground ends every live
@@ -4692,11 +5363,21 @@
         voiceListening = null;
         try { cap.stop(); } catch (e) {}
       }
+      /* Build 13: the native capture ends too — including
+         one the page never started (a core-held or bar-held
+         capture has no business surviving backgrounding). */
+      if (nativeCaptureAvailable()) {
+        try { window.DogEarNative.stopCapture(); } catch (e) {}
+      }
+      refreshMicIndicator();
     }
     document.addEventListener('pagehide', dropMic);
     document.addEventListener('visibilitychange', function () {
       if (document.hidden) dropMic();
     });
+    /* Build 15: the standing warrant guard runs for the whole
+       life of the page (see enforceMicWarrant). */
+    startMicWarrantGuard();
   }
 
   /* Navigation wiring (1.7.0): the voice picker, the
@@ -4813,6 +5494,7 @@
           try { window.DogEarNative.stopCapture(); } catch (e) {}
         },
       };
+      refreshMicIndicator();
     };
     var begin = function () {
       if (nativeCaptureAvailable()) { beginNative(); return; }
@@ -4822,6 +5504,7 @@
       if (talk) talk.textContent = 'Done \u2014 stop listening';
       var cap = voice.startListening({ maxMs: 20000 });
       voiceListening = cap;
+      refreshMicIndicator();
       cap.done.then(function (res) {
         voiceListening = null;
         var t = $('voiceTalkBtn');
@@ -4942,6 +5625,17 @@
     // by refreshVoicePanel); only Talk is a standing button.
     var talk = $('voiceTalkBtn');
     if (talk) talk.addEventListener('click', onTalk);
+    /* The visible mic state (build 13): painted now, and
+       re-painted at every transition that can change it —
+       there is deliberately NO standing timer behind it.
+       Every input to micInUse() changes through a page-
+       visible door that already repaints: capture start/stop
+       (onTalk, the capture events, duplexStop), the mic
+       release paths, and the native core's own state reports
+       (onPlayerState). A state the page did not cause still
+       arrives through onPlayerState, so it shows the moment
+       it is reported. */
+    refreshMicIndicator();
     /* Clarity item 5: the locked Talk panel's next step goes to
        the unlock path for this surface — in the app, the plan
        box's unlock button; on the web, the licence-key box
@@ -4983,12 +5677,72 @@
     if (!readerSessionLive()) closeReader();
     $('readView').hidden = true;
     $('homeView').hidden = true;
+    $('diagView').hidden = true;
     $('aboutView').hidden = false;
     window.scrollTo(0, 0);
     refreshPlanUI();
     refreshAboutVoice();
     refreshNowBar();
   }
+  /* ---------------- diagnostics (Build 16, Ship-Evidence) ---------------- */
+  function renderDiag() {
+    var ev = window.DogEarEvidence;
+    if (!ev) return;
+    var snap = ev.snapshot();
+    var lines = [
+      'Checked at: ' + snap.at,
+      'Device / browser: ' + snap.userAgent,
+      'Platform: ' + (snap.platform || '—') + ' · Language: ' + (snap.language || '—'),
+      'Online: ' + (snap.online ? 'yes' : 'no'),
+      'Microphone right now: ' + (snap.micState || '—'),
+      'App shell: ' + (snap.capabilities.nativeShell ? 'Android app' : 'web browser'),
+      'Speech in this browser: ' + (snap.capabilities.speechSynthesis ? 'available' : 'not available'),
+      'Voice capture in this browser: ' + (snap.capabilities.mediaRecorder ? 'available' : 'not available'),
+      'Recorded events: ' + snap.logEntries + ' · Crash records: ' + snap.crashRecords
+    ];
+    $('diagState').textContent = lines.join('\n');
+    var log = ev.getLog().slice(-40);
+    $('diagLog').textContent = log.length
+      ? log.map(function (e) {
+          return e.t + '  ' + e.kind + '  ' + JSON.stringify(e.detail || {});
+        }).join('\n')
+      : 'No events recorded yet.';
+    var crashes = ev.getCrashes();
+    $('diagCrashes').textContent = crashes.length
+      ? crashes.map(function (c) {
+          return c.t + '  ' + c.type + '  ' + c.message +
+            (c.stack ? '\n' + c.stack : '');
+        }).join('\n\n')
+      : 'No crashes recorded. Good.';
+  }
+  function showDiag() {
+    if (!readerSessionLive()) closeReader();
+    $('readView').hidden = true;
+    $('homeView').hidden = true;
+    $('aboutView').hidden = true;
+    $('diagView').hidden = false;
+    window.scrollTo(0, 0);
+    renderDiag();
+    refreshNowBar();
+  }
+  function wireDiag() {
+    var btn = $('diagBtn');
+    if (btn) btn.addEventListener('click', showDiag);
+    var back = $('diagBackBtn');
+    if (back) back.addEventListener('click', showAbout);
+    var exp = $('diagExportBtn');
+    if (exp) exp.addEventListener('click', function () {
+      if (window.DogEarEvidence) window.DogEarEvidence.downloadBundle();
+      renderDiag();
+    });
+    var send = $('diagSendBtn');
+    if (send) send.addEventListener('click', function () {
+      if (!window.DogEarEvidence) return;
+      var p = window.DogEarEvidence.sendBundle();
+      if (p && p.then) p.then(function () { renderDiag(); });
+    });
+  }
+
   function wireAbout() {
     var ab = $('aboutBtn');
     if (ab) ab.addEventListener('click', showAbout);
@@ -5094,6 +5848,15 @@
     deferredPrompt = null;
     $('installBtn').hidden = true;
   });
+  // Apple mobile Safari never fires beforeinstallprompt — there the
+  // install route is Share → Add to Home Screen. On an iPhone or iPad
+  // browser tab that is not installed yet, show the Install button as
+  // the guide to it; its click opens the hint under the header.
+  var inBrowserTab = !(window.navigator.standalone === true ||
+    (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches));
+  if (/iphone|ipad|ipod/i.test(navigator.userAgent || '') && inBrowserTab) {
+    $('installBtn').hidden = false;
+  }
 
   /* Test surface for the large-document lane (the headless
      batteries exercise the same code the page runs, the
@@ -5145,7 +5908,10 @@
       if (!t.classList.contains('rc-play')) return;
       if (current && current.reader && current.reader.getState() === 'playing') {
         armWatchdog(current.reader);
-        duplexStart();
+        /* Patch 11 scope rule: reading alone never arms the
+           microphone monitor. Listening starts only inside a
+           Talk exchange (an answer forming or speaking after
+           the Talk button was pressed). */
       } else {
         wdDisarm();
       }
@@ -5171,8 +5937,12 @@
     }
     wirePlan();
     wireAbout();
+    wireDiag();
     wireNav();
     wireMicLifecycle();
+    if (window.DogEarEvidence) {
+      try { window.DogEarEvidence.takeNativeCrash(); } catch (e) {}
+    }
     wireBattNotice();
     wireManageSheet();
     wireViewSwitch();
@@ -5188,9 +5958,19 @@
           config: CFG,
           voicePack: voice,
           fxProvider: function () { return fxGet(); },
+          // Background playback: the pack renders each chunk
+          // through a real media element (see ttspack.js), so
+          // a locked or minimized browser keeps it playing.
+          // Offered only where object URLs exist — a host
+          // without them (an old webview, a test DOM) keeps
+          // the pure WebAudio path rather than half of one.
+          mediaFactory: (window.URL && typeof window.URL.createObjectURL === 'function')
+            ? function () { return document.createElement('audio'); }
+            : null,
         });
         ttsPack.status().then(function (s) {
           ttsInstalled = !!(s && s.state === 'installed');
+          ttsPartialBytes = (s && s.partialBytes) || 0;
           ttsRuntimePresent = !!(s && s.runtimePresent);
           onTtsPackStateChanged();
           refreshVoicePicker();
@@ -5214,9 +5994,12 @@
       billing = window.DogEarBilling.create({
         onUnlock: function () { playUnlocked = true; refreshPlanUI(); },
       });
-      if (billing.isUnlocked()) playUnlocked = true;
+      // A stored unlock flag is trusted only where Play billing is
+      // actually present (the TWA). On the open web the only unlock
+      // is a signed licence (issue #25) — a hand-edited
+      // localStorage flag unlocks nothing there.
       billing.init().then(function (st) {
-        if (st && st.unlocked) playUnlocked = true;
+        if (st && st.available && st.unlocked) playUnlocked = true;
         refreshPlanUI();
         buildTipButtons();
       });
@@ -5235,7 +6018,13 @@
       }
     });
     $('installBtn').addEventListener('click', function () {
-      if (!deferredPrompt) return;
+      if (!deferredPrompt) {
+        // No browser install offer (the Apple route): toggle the
+        // Add to Home Screen hint.
+        var hint = $('iosInstallHint');
+        if (hint) hint.hidden = !hint.hidden;
+        return;
+      }
       deferredPrompt.prompt();
       deferredPrompt.userChoice.then(function () {
         deferredPrompt = null;

@@ -48,9 +48,12 @@
  * file set, each file with a sha256. A model counts as
  * installed only when its own files AND all runtime files are
  * on the device. Downloads fetch the missing runtime files
- * first, then the model's missing files, and verify every
- * file's hash BEFORE it enters Cache Storage; a mismatch is an
- * error and nothing partial is kept for that file. The service
+ * first, then the model's missing files, in chunks that are
+ * kept on the device as they arrive (an interrupted download
+ * resumes from its last completed chunk, with retries and
+ * stall detection — see the installer below), and a file's
+ * hash is verified BEFORE the file enters Cache Storage under
+ * its real name; a mismatch keeps nothing of that file. The service
  * worker serves /pack/ cache-first from the same cache, which
  * is what makes the downloaded runtime importable and the
  * models readable offline. Engine loads configure the runtime
@@ -299,6 +302,7 @@
         runtimeFilesPresent: rtPresent, runtimeFilesTotal: rt.length,
         model: model.id, modelId: model.id,
         packVersion: reg.packVersion, pack: reg.pack,
+        partialBytes: 0, resumable: false,
       };
     }
 
@@ -312,12 +316,36 @@
           var model = modelById(reg, id) || recommendedOf(reg);
           return openCache().then(function (cache) {
             return cacheUrlSet(cache).then(function (have) {
-              return statusFor(reg, model, have);
+              var st = statusFor(reg, model, have);
+              if (st.state === 'installed') return st;
+              /* Fold in any stored download chunks: a model
+                 with chunks on the device is partial and its
+                 download resumable, even when no whole file
+                 has landed yet — this is what a reopened page
+                 reads to offer Continue instead of starting
+                 over. */
+              var wanted = runtimeFilesOf(reg).concat(model.files || []);
+              var partial = 0;
+              var scan = Promise.resolve();
+              wanted.forEach(function (f) {
+                if (have.has(fileUrl(f.path))) return;
+                scan = scan.then(function () {
+                  return storedParts(cache, f).then(function (parts) {
+                    partial += parts.bytes;
+                  });
+                });
+              });
+              return scan.then(function () {
+                st.partialBytes = partial;
+                st.resumable = partial > 0;
+                if (partial > 0 && st.state === 'absent') st.state = 'partial';
+                return st;
+              });
             });
           });
         });
       }).catch(function () {
-        return { state: 'unknown', filesPresent: 0, filesTotal: 0, bytesPresent: 0, totalBytes: 0, runtimePresent: false };
+        return { state: 'unknown', filesPresent: 0, filesTotal: 0, bytesPresent: 0, totalBytes: 0, runtimePresent: false, partialBytes: 0, resumable: false };
       });
     }
 
@@ -351,16 +379,421 @@
       return id;
     }
 
+    /* ---------------- resilient download ----------------
+       The installer (2026-12-07 rebuild). The old downloader
+       fetched each file in one shot, buffered it whole in
+       memory, and let a single network failure end the entire
+       download — on a phone, a ~130 MB pack died to one dropped
+       connection, one stall, one sleep, and every byte that had
+       arrived for the interrupted file was thrown away. The
+       owner's report ("it gives up on downloading the voice
+       pack") reproduced three ways against the production
+       shelf: cut, stall, truncated body.
+       This installer instead:
+         - downloads in 1 MB chunks, each chunk written to the
+           pack cache (under a "?dogear-part=" key) BEFORE the
+           next is read, so an interrupted file keeps every
+           completed chunk on the device;
+         - resumes a file from its stored chunks with an HTTP
+           Range request (the shelf honours Range; a shelf that
+           answers 200 instead restarts that file from the body
+           it sent, never from a wrong offset);
+         - retries each file up to DL_MAX_ATTEMPTS times with
+           exponential backoff and jitter, resuming each time;
+         - aborts an attempt that sees no bytes for DL_STALL_MS
+           (a stalled connection is a failed attempt, never a
+           hang);
+         - verifies the assembled file's sha256 before it is
+           promoted into the cache under its real key — a resumed
+           file that fails its checksum has its chunks discarded
+           and is restarted clean, and is never handed to the
+           engine;
+         - records the download's state where a reopened page
+           can find it (downloadState + the storage record), so
+           progress and the offer to continue survive a reload.
+       Staged shape: fetch chunks (download) -> assemble +
+       sha256 (verify) -> promote into the pack cache (install)
+       -> status() reads installed only from promoted files
+       (confirm). Nothing counts as installed before promotion.
+       Tuning is injectable (opts.downloadTuning) so the tests
+       can run the same code with small numbers. */
+    var DL_DEFAULTS = {
+      chunkBytes: 1024 * 1024,
+      maxAttempts: 4,
+      stallMs: 15000,
+      backoffBaseMs: 1000,
+    };
+    var dlTuning = {};
+    (function () {
+      var t = (opts && opts.downloadTuning) || {};
+      for (var k in DL_DEFAULTS) {
+        dlTuning[k] = (typeof t[k] === 'number' && t[k] > 0) ? t[k] : DL_DEFAULTS[k];
+      }
+    })();
+    var DL_STATE_KEY = 'dogearapp:voice-download:v1';
+    var PART_INFIX = '?dogear-part=';
+    var META_SUFFIX = '?dogear-meta';
+
+    function dlRecord(rec) {
+      try {
+        if (storage) storage.setItem(DL_STATE_KEY, JSON.stringify(rec));
+      } catch (e) {}
+    }
+    function dlRecordRead() {
+      try {
+        var raw = storage ? storage.getItem(DL_STATE_KEY) : null;
+        return raw ? JSON.parse(raw) : null;
+      } catch (e) { return null; }
+    }
+
+    /* Best-effort screen wake lock for the length of a
+       download: a sleeping phone mid-download was one of the
+       silent killers. Never required, never fatal. */
+    var dlWakeLock = null;
+    function grabWakeLock() {
+      try {
+        if (typeof navigator !== 'undefined' && navigator.wakeLock &&
+            typeof navigator.wakeLock.request === 'function') {
+          navigator.wakeLock.request('screen').then(function (wl) {
+            dlWakeLock = wl;
+          }, function () {});
+        }
+      } catch (e) {}
+    }
+    function dropWakeLock() {
+      try { if (dlWakeLock && dlWakeLock.release) dlWakeLock.release(); } catch (e) {}
+      dlWakeLock = null;
+    }
+
+    function partKey(url, idx) { return url + PART_INFIX + idx; }
+    function metaKey(url) { return url + META_SUFFIX; }
+
+    /* The stored chunks of one file: a contiguous run from
+       chunk 0, validated against the file's current pin (byte
+       count, sha256 and chunk size ride in a meta entry written
+       when the first chunk lands; a pin or chunk-size change
+       since then discards the run). Returns
+       { count, bytes } — bytes is count * chunkBytes except
+       that a final short chunk only exists transiently inside
+       consume(), never across sessions: across sessions every
+       stored chunk is full-size except when the file itself
+       ended exactly on one (then bytes === f.bytes). */
+    function storedParts(cache, f) {
+      var url = fileUrl(f.path);
+      return cache.match(metaKey(url)).then(function (metaRes) {
+        if (!metaRes) return { count: 0, bytes: 0 };
+        return metaRes.json().then(function (meta) {
+          if (!meta || meta.bytes !== f.bytes || meta.sha256 !== f.sha256 ||
+              meta.chunkBytes !== dlTuning.chunkBytes) {
+            return discardParts(cache, f).then(function () {
+              return { count: 0, bytes: 0 };
+            });
+          }
+          return cache.keys().then(function (keys) {
+            var idxs = [];
+            keys.forEach(function (k) {
+              if (k.url.indexOf(url + PART_INFIX) === 0) {
+                var n = Number(k.url.slice((url + PART_INFIX).length));
+                if (isFinite(n) && n >= 0) idxs.push(n);
+              }
+            });
+            idxs.sort(function (a, b) { return a - b; });
+            var count = 0;
+            while (count < idxs.length && idxs[count] === count) count++;
+            /* The byte count rides in the meta entry, updated
+               after every chunk write: a stored run can end in
+               a short final chunk (a body that ended early), so
+               count * chunkBytes would overstate what is here. */
+            var bytes = (typeof meta.haveBytes === 'number')
+              ? Math.min(meta.haveBytes, count * dlTuning.chunkBytes, f.bytes)
+              : Math.min(count * dlTuning.chunkBytes, f.bytes);
+            return { count: count, bytes: bytes };
+          });
+        }).catch(function () { return { count: 0, bytes: 0 }; });
+      }).catch(function () { return { count: 0, bytes: 0 }; });
+    }
+    function discardParts(cache, f) {
+      var url = fileUrl(f.path);
+      return cache.keys().then(function (keys) {
+        var chain = Promise.resolve();
+        keys.forEach(function (k) {
+          if (k.url === metaKey(url) || k.url.indexOf(url + PART_INFIX) === 0) {
+            chain = chain.then(function () {
+              return cache.delete ? cache.delete(k.url) : Promise.resolve(false);
+            });
+          }
+        });
+        return chain;
+      }).catch(function () { return null; });
+    }
+    function writeMeta(cache, f, haveBytes) {
+      var url = fileUrl(f.path);
+      return cache.put(metaKey(url), new Response(JSON.stringify({
+        bytes: f.bytes, sha256: f.sha256, chunkBytes: dlTuning.chunkBytes,
+        haveBytes: haveBytes || 0,
+      }), { headers: { 'Content-Type': 'application/json' } }));
+    }
+
+    function retryableErr(kind) {
+      var e = new Error('retryable:' + kind);
+      e.retryable = true;
+      e.kind = kind;
+      return e;
+    }
+    function backoffDelay(attempt) {
+      var base = dlTuning.backoffBaseMs * Math.pow(2, attempt - 1);
+      return Math.round(base * (0.75 + Math.random() * 0.5));
+    }
+    function waitMs(ms) {
+      return new Promise(function (resolve) { setTimeout(resolve, ms); });
+    }
+
+    /* One read from the body with a stall watchdog: no bytes
+       for stallMs fails the attempt (the reader is cancelled
+       so the connection is freed for the retry). */
+    function readWithStall(reader, ctl) {
+      return new Promise(function (resolve, reject) {
+        var settled = false;
+        var timer = setTimeout(function () {
+          if (settled) return;
+          settled = true;
+          try { reader.cancel(); } catch (e) {}
+          reject(retryableErr('stall'));
+        }, dlTuning.stallMs);
+        reader.read().then(function (res) {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolve(res);
+        }, function () {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          reject(retryableErr('read'));
+        });
+      });
+    }
+
+    /* Consume one response body into stored chunks, starting
+       at byte offset startAt (chunks already stored cover
+       [0, startAt)). onBytes(pos) reports the absolute file
+       position reached. Resolves with the end position. */
+    function consumeBody(cache, f, ctl, r, startAt, onBytes) {
+      var url = fileUrl(f.path);
+      var chunkBytes = dlTuning.chunkBytes;
+      var nextIdx = Math.floor(startAt / chunkBytes);
+      var carry = new Uint8Array(0);
+      var pos = startAt;
+      function appendCarry(value) {
+        var merged = new Uint8Array(carry.length + value.length);
+        merged.set(carry, 0);
+        merged.set(value, carry.length);
+        carry = merged;
+      }
+      var flushed = 0; // bytes written to chunks by THIS consume
+      function flushChunks(final) {
+        var chain = Promise.resolve();
+        var take = function () {
+          while (carry.length >= chunkBytes ||
+                 (final && carry.length > 0)) {
+            var n = Math.min(chunkBytes, carry.length);
+            var chunk = carry.slice(0, n);
+            carry = carry.slice(n);
+            (function (idx, bytes) {
+              chain = chain.then(function () {
+                return cache.put(partKey(url, idx),
+                  new Response(bytes, { headers: { 'Content-Type': 'application/octet-stream' } }));
+              }).then(function () {
+                flushed += bytes.length;
+                /* The meta byte count moves only after the
+                   chunk is safely stored, so a crash between
+                   the two never overstates what a resume can
+                   trust; assembly's checksum is the backstop. */
+                return writeMeta(cache, f, startAt + flushed);
+              });
+            })(nextIdx, chunk);
+            nextIdx++;
+            if (n < chunkBytes) break;
+          }
+        };
+        take();
+        return chain;
+      }
+      function fromBuffer(buf) {
+        var view = new Uint8Array(buf);
+        var off = 0;
+        var step = function () {
+          if (ctl.cancelled) throw new Error('__cancelled__');
+          if (off >= view.length) return Promise.resolve(pos);
+          var slice = view.subarray(off, off + 262144);
+          off += slice.length;
+          pos += slice.length;
+          appendCarry(slice);
+          if (onBytes) onBytes(pos);
+          return flushChunks(off >= view.length).then(step);
+        };
+        return step();
+      }
+      if (!r.body || typeof r.body.getReader !== 'function') {
+        return r.arrayBuffer().then(fromBuffer);
+      }
+      var reader = r.body.getReader();
+      ctl.reader = reader;
+      function loop() {
+        if (ctl.cancelled) {
+          try { reader.cancel(); } catch (e) {}
+          throw new Error('__cancelled__');
+        }
+        return readWithStall(reader, ctl).then(function (res) {
+          if (res.done) {
+            return flushChunks(true).then(function () { return pos; });
+          }
+          pos += res.value.byteLength;
+          appendCarry(res.value);
+          if (onBytes) onBytes(pos);
+          return flushChunks(false).then(loop);
+        });
+      }
+      return loop();
+    }
+
+    /* Assemble the stored chunks, verify the sha256, and only
+       then promote the file into the cache under its real key.
+       A checksum failure discards the chunks and reports
+       {checksum:true} so the caller restarts the file clean. */
+    function assembleAndPromote(cache, f) {
+      var url = fileUrl(f.path);
+      return storedParts(cache, f).then(function (parts) {
+        if (parts.bytes !== f.bytes) throw retryableErr('short');
+        var merged = new Uint8Array(f.bytes);
+        var chain = Promise.resolve();
+        var off = 0;
+        for (var i = 0; i < parts.count; i++) {
+          (function (idx) {
+            chain = chain.then(function () {
+              return cache.match(partKey(url, idx)).then(function (res) {
+                if (!res) throw retryableErr('chunk-missing');
+                return res.arrayBuffer();
+              }).then(function (buf) {
+                merged.set(new Uint8Array(buf), off);
+                off += buf.byteLength;
+              });
+            });
+          })(i);
+        }
+        return chain.then(function () {
+          return subtle.digest('SHA-256', merged.buffer);
+        }).then(function (hash) {
+          if (hexOf(hash) !== f.sha256) {
+            var e = new Error('A pack file did not match its checksum, so it was not kept: ' + f.path);
+            e.checksum = true;
+            throw e;
+          }
+          return cache.put(url, new Response(merged.buffer, {
+            headers: { 'Content-Type': mimeFor(f.path) },
+          }));
+        }).then(function () {
+          return discardParts(cache, f);
+        });
+      });
+    }
+
+    /* Fetch one file with resume + retry + stall detection.
+       onBytes(pos) reports progress within the file. Resolves
+       when the file is promoted into the cache. */
+    function fetchFile(cache, f, ctl, onBytes) {
+      var url = fileUrl(f.path);
+      var attempt = 0;
+      function tryOnce() {
+        attempt++;
+        if (ctl.cancelled) return Promise.reject(new Error('__cancelled__'));
+        return storedParts(cache, f).then(function (parts) {
+          var have = parts.bytes;
+          if (have >= f.bytes && f.bytes > 0) {
+            return assembleAndPromote(cache, f);
+          }
+          if (have === 0) {
+            return writeMeta(cache, f, 0).then(function () { return request(0); });
+          }
+          if (have % dlTuning.chunkBytes !== 0) {
+            /* The stored run ends mid-chunk (a body that ended
+               early): the partial chunk cannot be appended to
+               byte-exactly, so it is dropped and its bytes are
+               re-fetched — the run resumes from the last whole
+               chunk. */
+            var lastIdx = Math.ceil(have / dlTuning.chunkBytes) - 1;
+            var aligned = lastIdx * dlTuning.chunkBytes;
+            return (cache.delete
+              ? cache.delete(partKey(url, lastIdx))
+              : Promise.resolve(false)).then(function () {
+              return writeMeta(cache, f, aligned);
+            }).then(function () { return request(aligned); });
+          }
+          return request(have);
+        }).catch(function (e) {
+          if (e && e.message === '__cancelled__') throw e;
+          if (e && e.checksum) {
+            return discardParts(cache, f).then(function () {
+              if (attempt < dlTuning.maxAttempts) {
+                return waitMs(backoffDelay(attempt)).then(tryOnce);
+              }
+              throw e;
+            });
+          }
+          if (attempt < dlTuning.maxAttempts) {
+            return waitMs(backoffDelay(attempt)).then(tryOnce);
+          }
+          throw e;
+        });
+      }
+      function request(have) {
+        var init = {};
+        if (have > 0) init.headers = { Range: 'bytes=' + have + '-' };
+        return fetchImpl(url, init).then(function (r) {
+          if (r.status === 206) {
+            var cr = (r.headers && r.headers.get) ? (r.headers.get('Content-Range') || '') : '';
+            var m = /^bytes (\d+)-/.exec(cr);
+            if (!m || Number(m[1]) !== have) {
+              throw retryableErr('range-mismatch');
+            }
+            return consumeBody(cache, f, ctl, r, have, onBytes);
+          }
+          if (r.ok) {
+            if (have > 0) {
+              /* The shelf ignored the Range and sent the whole
+                 file: the stored chunks cannot be trusted
+                 against a different byte offset, so they go —
+                 but this body IS the file, so it is consumed
+                 from zero rather than wasted. */
+              return discardParts(cache, f).then(function () {
+                return writeMeta(cache, f, 0);
+              }).then(function () {
+                return consumeBody(cache, f, ctl, r, 0, onBytes);
+              });
+            }
+            return consumeBody(cache, f, ctl, r, 0, onBytes);
+          }
+          throw retryableErr('http-' + r.status);
+        }).then(function (endPos) {
+          if (endPos !== f.bytes) throw retryableErr('short');
+          return assembleAndPromote(cache, f);
+        });
+      }
+      return tryOnce();
+    }
+
     var downloadCtl = null;
     /* download(modelId, onProgress) — the model's missing files,
        preceded by any missing SHARED runtime files. Progress
        totals count exactly the bytes this run still needs
        (runtime-missing + model-missing, measured at the start);
-       files already kept are skipped, so an interrupted download
-       resumes. Every file's sha256 is verified BEFORE it enters
-       the cache; a mismatch keeps nothing of that file. The
-       legacy download(onProgress) shape downloads the selected
-       model. */
+       bytes already kept — whole files AND stored chunks of an
+       interrupted file — count as done, so a resumed download
+       reports from where it left off. Files install one by one
+       through the staged installer above: a model counts as
+       installed only when every file is promoted and verified.
+       The legacy download(onProgress) shape downloads the
+       selected model. */
     function download(modelId, onProgress) {
       if (typeof modelId === 'function') {
         onProgress = modelId; modelId = null;
@@ -376,113 +809,219 @@
       if (!fetchImpl || !subtle) {
         return Promise.resolve({ ok: false, reason: 'This browser cannot download the pack safely.' });
       }
-      var ctl = downloadCtl = { cancelled: false };
-      return getRegistry().then(function (reg) {
+      var ctl = downloadCtl = { cancelled: false, reader: null };
+      grabWakeLock();
+      return getRegistryWithRetry().then(function (reg) {
         var idP = modelId ? Promise.resolve(modelId) : getSelectedModelId();
         return idP.then(function (id) {
           var model = modelById(reg, id);
           if (!model) throw new Error('That voice model is not on the shelf.');
           if (!isUnlocked() && !(isFreeId(model.id) && model.gate === 'free')) {
+            if (downloadCtl === ctl) downloadCtl = null;
+            dropWakeLock();
             return { ok: false, reason: 'The voice pack is part of the DogEar unlock — unlock DogEar first, then download it here.' };
           }
           if (!modelRunnableHere(model)) {
+            if (downloadCtl === ctl) downloadCtl = null;
+            dropWakeLock();
             return { ok: false, reason: GATE_REASON };
           }
           return openCache().then(function (cache) {
             var wanted = runtimeFilesOf(reg).concat(model.files || []);
-            var missing = [];
-            var check = Promise.resolve();
+            /* Measure what is already here: whole files are
+               skipped outright; partial files contribute their
+               stored chunk bytes to the starting progress. */
+            var plan = [];
+            var scan = Promise.resolve();
             wanted.forEach(function (f) {
-              check = check.then(function () {
+              scan = scan.then(function () {
                 return cache.match(fileUrl(f.path)).then(function (hit) {
-                  if (!hit) missing.push(f);
+                  if (hit) { plan.push({ f: f, have: f.bytes, kept: true }); return null; }
+                  return storedParts(cache, f).then(function (parts) {
+                    plan.push({ f: f, have: parts.bytes, kept: false });
+                  });
                 });
               });
             });
-            return check.then(function () {
-              var total = sumBytes(missing);
-              var done = 0;
-              function report(file) {
+            return scan.then(function () {
+              var total = 0, done = 0;
+              plan.forEach(function (p) {
+                if (!p.kept) { total += p.f.bytes; done += p.have; }
+              });
+              var savedAtStart = done;
+              function report(file, fileDone) {
                 if (onProgress) {
-                  onProgress({ doneBytes: done, totalBytes: total, file: file || null, modelId: model.id });
+                  onProgress({
+                    doneBytes: done, totalBytes: total,
+                    file: file || null, modelId: model.id,
+                    fileDoneBytes: typeof fileDone === 'number' ? fileDone : null,
+                    fileBytes: file ? (wantedFileBytes(file)) : null,
+                  });
                 }
               }
+              function wantedFileBytes(path) {
+                for (var i = 0; i < wanted.length; i++) {
+                  if (wanted[i].path === path) return wanted[i].bytes;
+                }
+                return null;
+              }
               report(null);
+              dlRecord({
+                modelId: model.id, state: 'downloading',
+                doneBytes: done, totalBytes: total, at: Date.now(),
+              });
+              /* The honest kept-bytes count: what is actually
+                 stored (whole files + flushed chunks), read
+                 back from the cache — NOT the session progress
+                 counter, which also counts bytes still sitting
+                 in the in-flight carry buffer. A failure message
+                 that names kept bytes must name THIS number. */
+              function keptBytesNow() {
+                var sum = 0;
+                var s = Promise.resolve();
+                plan.forEach(function (p) {
+                  s = s.then(function () {
+                    if (p.kept) { sum += p.f.bytes; return null; }
+                    return cache.match(fileUrl(p.f.path)).then(function (hit) {
+                      if (hit) { sum += p.f.bytes; return null; }
+                      return storedParts(cache, p.f).then(function (parts) {
+                        sum += parts.bytes;
+                      });
+                    });
+                  });
+                });
+                return s.then(function () { return sum; },
+                  function () { return savedAtStart; });
+              }
               var chain = Promise.resolve();
-              missing.forEach(function (f) {
+              plan.forEach(function (p) {
+                if (p.kept) return;
                 chain = chain.then(function () {
                   if (ctl.cancelled) throw new Error('__cancelled__');
-                  var url = fileUrl(f.path);
-                  return fetchImpl(url).then(function (r) {
-                    if (!r.ok) throw new Error('A pack file could not be fetched (' + r.status + '): ' + f.path);
-                    return readBody(r, f.bytes, function (n) {
-                      if (onProgress) {
-                        onProgress({ doneBytes: done + n, totalBytes: total, file: f.path, modelId: model.id });
-                      }
-                    });
-                  }).then(function (buf) {
-                    if (ctl.cancelled) throw new Error('__cancelled__');
-                    return subtle.digest('SHA-256', buf).then(function (hash) {
-                      if (hexOf(hash) !== f.sha256) {
-                        throw new Error('A pack file did not match its checksum, so it was not kept: ' + f.path);
-                      }
-                      return cache.put(url, new Response(buf, {
-                        headers: { 'Content-Type': mimeFor(f.path) },
-                      }));
-                    });
+                  var fileBase = done;
+                  return fetchFile(cache, p.f, ctl, function (pos) {
+                    done = fileBase + pos;
+                    report(p.f.path, pos);
                   }).then(function () {
-                    done += f.bytes;
-                    report(f.path);
+                    done = fileBase + p.f.bytes;
+                    report(p.f.path, p.f.bytes);
                   });
                 });
               });
               return chain.then(function () {
                 if (downloadCtl === ctl) downloadCtl = null;
+                dropWakeLock();
+                dlRecord({
+                  modelId: model.id, state: 'installed',
+                  doneBytes: total, totalBytes: total, at: Date.now(),
+                });
                 return { ok: true, modelId: model.id, totalBytes: total };
+              }).catch(function (e) {
+                if (downloadCtl === ctl) downloadCtl = null;
+                dropWakeLock();
+                return keptBytesNow().then(function (kept) {
+                  if (e && e.message === '__cancelled__') {
+                    dlRecord({
+                      modelId: model.id, state: 'partial',
+                      doneBytes: kept, totalBytes: total, at: Date.now(),
+                    });
+                    return { ok: false, cancelled: true, resumable: kept > 0,
+                      savedBytes: kept, totalBytes: total,
+                      reason: 'Download stopped. What already arrived is kept — downloading again picks up where this left off.' };
+                  }
+                  if (e && e.checksum) {
+                    return { ok: false, resumable: false,
+                      savedBytes: kept, totalBytes: total, reason: e.message };
+                  }
+                  dlRecord({
+                    modelId: model.id, state: 'failed',
+                    doneBytes: kept, totalBytes: total, at: Date.now(),
+                  });
+                  return { ok: false, resumable: true,
+                    savedBytes: kept, totalBytes: total,
+                    reason: 'The download did not finish — the connection kept failing. ' +
+                      'Everything that arrived safely is kept (' + kept + ' of ' + total + ' bytes). ' +
+                      'Press Continue and the download picks up from there.' };
+                });
               });
             });
           });
         });
       }).catch(function (e) {
         if (downloadCtl === ctl) downloadCtl = null;
-        if (e && e.message === '__cancelled__') {
-          return { ok: false, cancelled: true, reason: 'Download stopped. The files fetched so far are kept — downloading again will pick up where this left off.' };
-        }
-        /* Beta.6 (R3): our specific pack messages pass (they
-           name the file and the consequence); a raw network
-           error becomes the elaborated form. */
+        dropWakeLock();
         var dmsg = (e && e.message) || '';
-        if (/^(A pack file|That voice model)/.test(dmsg)) {
+        if (/^(A pack file|That voice model|The voice pack list)/.test(dmsg)) {
           return { ok: false, reason: dmsg };
         }
         return { ok: false, reason: 'The download did not finish — check your connection and try again. What already arrived is kept, and trying again picks up from there.' };
       });
     }
-    function readBody(r, expectBytes, onChunk) {
-      if (r.body && typeof r.body.getReader === 'function') {
-        var reader = r.body.getReader();
-        var parts = [], n = 0;
-        return (function next() {
-          return reader.read().then(function (res) {
-            if (res.done) {
-              var merged = new Uint8Array(n);
-              var off = 0;
-              parts.forEach(function (p) { merged.set(p, off); off += p.byteLength; });
-              return merged.buffer;
-            }
-            parts.push(res.value); n += res.value.byteLength;
-            if (onChunk) onChunk(n);
-            return next();
-          });
-        })();
+    /* The registry fetch gets the same retry courtesy as the
+       files: one dropped connection must not end the download
+       before it starts. */
+    function getRegistryWithRetry() {
+      var attempt = 0;
+      function once() {
+        attempt++;
+        return getRegistry().catch(function (e) {
+          if (attempt < dlTuning.maxAttempts && e && /fetch|network|connection/i.test(e.message || '')) {
+            return waitMs(backoffDelay(attempt)).then(once);
+          }
+          throw e;
+        });
       }
-      return r.arrayBuffer().then(function (buf) {
-        if (onChunk) onChunk(buf.byteLength);
-        return buf;
-      });
+      return once();
     }
     function cancelDownload() {
-      if (downloadCtl) downloadCtl.cancelled = true;
+      if (downloadCtl) {
+        downloadCtl.cancelled = true;
+        if (downloadCtl.reader) {
+          try { downloadCtl.reader.cancel(); } catch (e) {}
+        }
+      }
+    }
+
+    /* The download's standing, readable after a reload: which
+       model, how much is safely on the device (whole files plus
+       stored chunks), and whether a Continue would resume.
+       Computed from the caches themselves — the storage record
+       only adds the last run's own word for it. */
+    function downloadState(modelId) {
+      return getRegistry().then(function (reg) {
+        var idP = modelId ? Promise.resolve(modelId) : getSelectedModelId();
+        return idP.then(function (id) {
+          var model = modelById(reg, id) || recommendedOf(reg);
+          return openCache().then(function (cache) {
+            var wanted = runtimeFilesOf(reg).concat(model.files || []);
+            var doneB = 0, totalB = 0, allKept = true;
+            var scan = Promise.resolve();
+            wanted.forEach(function (f) {
+              totalB += f.bytes;
+              scan = scan.then(function () {
+                return cache.match(fileUrl(f.path)).then(function (hit) {
+                  if (hit) { doneB += f.bytes; return null; }
+                  allKept = false;
+                  return storedParts(cache, f).then(function (parts) {
+                    doneB += parts.bytes;
+                  });
+                });
+              });
+            });
+            return scan.then(function () {
+              return {
+                modelId: model.id,
+                state: allKept ? 'installed' : (doneB > 0 ? 'partial' : 'absent'),
+                doneBytes: doneB, totalBytes: totalB,
+                resumable: !allKept && doneB > 0,
+                lastRun: dlRecordRead(),
+              };
+            });
+          });
+        });
+      }).catch(function () {
+        return { modelId: modelId || null, state: 'unknown', doneBytes: 0, totalBytes: 0, resumable: false, lastRun: dlRecordRead() };
+      });
     }
 
     /* Delete ONLY one model's cached files; the shared runtime
@@ -500,6 +1039,10 @@
             chain = chain.then(function () {
               return cache.delete ? cache.delete(fileUrl(f.path))
                 : Promise.resolve(false);
+            }).then(function () {
+              /* Any half-downloaded chunks of this model's
+                 files go too — a removed model leaves nothing. */
+              return discardParts(cache, f);
             });
           });
           return chain.then(function () {
@@ -701,19 +1244,40 @@
           return;
         }
         md.getUserMedia({ audio: true }).then(function (s) {
+          /* Done may have been pressed while the browser was
+             still opening the microphone. Nothing was recorded
+             and nothing may stay hot: release the late stream
+             at once and say so plainly. */
+          if (stopped) {
+            s.getTracks().forEach(function (t) { t.stop(); });
+            resolve({ ok: false, reason: 'Nothing was recorded — the microphone opened after you pressed Done, so it was released at once. Tap Talk to listen again.' });
+            return;
+          }
           stream = s;
-          rec = new MRCtor(stream);
-          rec.addEventListener('dataavailable', function (e) {
-            if (e.data && e.data.size) chunks.push(e.data);
-          });
-          rec.addEventListener('stop', function () {
-            cleanup();
-            var blob = new Blob(chunks, { type: rec.mimeType || 'audio/webm' });
-            decodeTo16k(blob, ACCtor).then(resolve, function () {
-              resolve({ ok: false, reason: 'What was recorded could not be read back — the recording came back in a shape this device cannot decode. Try again; if it repeats, restart DogEar and try once more.' });
+          try {
+            rec = new MRCtor(stream);
+            rec.addEventListener('dataavailable', function (e) {
+              if (e.data && e.data.size) chunks.push(e.data);
             });
-          });
-          rec.start();
+            rec.addEventListener('stop', function () {
+              cleanup();
+              var blob = new Blob(chunks, { type: rec.mimeType || 'audio/webm' });
+              decodeTo16k(blob, ACCtor).then(resolve, function () {
+                resolve({ ok: false, reason: 'What was recorded could not be read back — the recording came back in a shape this device cannot decode. Try again; if it repeats, restart DogEar and try once more.' });
+              });
+            });
+            rec.start();
+          } catch (e) {
+            /* Build 15: a recorder that throws on construction
+               or start used to strand the just-opened stream —
+               tracks live, the promise never settled, the
+               microphone hot with no owner and no way to stop
+               it. Release the stream at once and settle with
+               the honest class. */
+            cleanup();
+            resolve({ ok: false, reason: 'Listening was interrupted before it could start — the microphone never got going. Nothing was recorded. Tap Talk and try once more.' });
+            return;
+          }
           timer = setTimeout(function () { stop(); }, maxMs);
         }).catch(function (e) {
           /* The failure CLASS decides the words. Only a true denial
@@ -753,7 +1317,15 @@
           try { rec.stop(); } catch (e) {}
         }
       }
-      return { done: done, stop: stop };
+      return { done: done, stop: stop, inUse: function () {
+        /* Read the real tracks, never the stop flag alone: a
+           stream that is still live is in use, stopped or not. */
+        var tracks = (stream && stream.getAudioTracks)
+          ? stream.getAudioTracks() : [];
+        return tracks.some(function (t) {
+          return t.readyState === 'live';
+        });
+      } };
     }
     function decodeTo16k(blob, ACCtor) {
       return blob.arrayBuffer().then(function (buf) {
@@ -923,7 +1495,15 @@
               });
             }, function () { cycleRecorder(); });
           });
-          rec.start();
+          try {
+            rec.start();
+          } catch (e) {
+            /* Build 15: same stranding class as startListening —
+               a throwing start must take the whole monitor (and
+               its stream) down, never leave it open. */
+            stopMonitor();
+            return;
+          }
           state.recTimer = setTimeout(function () {
             if (!state.stopped && rec.state !== 'inactive') {
               try { rec.stop(); } catch (e) {}
@@ -931,7 +1511,17 @@
           }, windowMs);
         }
         cycleRecorder();
-        return { ok: true, stop: stopMonitor };
+        return { ok: true, stop: stopMonitor, inUse: function () {
+          /* The recognizer's own state, readable for
+             assertion (Director's formulation, 2026-11-12):
+             in use while any of its audio tracks is live
+             and it has not been stopped. */
+          var tracks = (state.stream && state.stream.getAudioTracks)
+            ? state.stream.getAudioTracks() : [];
+          return tracks.some(function (t) {
+            return t.readyState === 'live';
+          });
+        } };
       }).catch(function () {
         return { ok: false, reason: 'mic-unavailable' };
       });
@@ -942,6 +1532,7 @@
       getManifest: getManifest,
       status: status,
       download: download,
+      downloadState: downloadState,
       cancelDownload: cancelDownload,
       remove: remove,
       removeModel: removeModel,

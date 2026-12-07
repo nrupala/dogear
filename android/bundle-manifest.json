@@ -1,8 +1,8 @@
 {
   "worker": "dogear-app",
-  "worker_sha256": "996eae50cd351d571f4cd2047e1b1b94c9a8d6274ae5363b61b801b61489a65f",
-  "shell_cache": "dogear-app-shell-1.7.0-b523181865a4",
-  "web_version": "1.7.0",
+  "worker_sha256": "71bbff96720563b3b1d7916f866e917c188a85d9b7869d28f0d0f6ddcb666a5b",
+  "shell_cache": "dogear-app-shell-1.7.1-9e7d0be87156",
+  "web_version": "1.7.1",
   "variant": "routes-only",
   "entries": [
     {
@@ -10,7 +10,7 @@
       "asset": "index.html",
       "type": "text/html; charset=utf-8",
       "bytes": 29408,
-      "sha256": "a51a78f1759322035ff8130485d8d816dd2d8f4c8d4388f17b40ec16214251b2",
+      "sha256": "0b1e032fc99d44f7abb3e38076d3fc20c83e793f86fe678a6a89a652dd1b18a8",
       "source": "src/index.html"
     },
     {
@@ -33,8 +33,8 @@
       "route": "/app.js",
       "asset": "app.js",
       "type": "text/javascript; charset=utf-8",
-      "bytes": 248619,
-      "sha256": "c5dd2380d491365b2510d29c106cb59564df6884614f02993c4478ce4e6d7c9f",
+      "bytes": 249547,
+      "sha256": "2679365b0dc0905a2d7679fcf1f0ecef1ac30a367133d38892bd1026acc4fe16",
       "source": "src/app.js"
     },
     {
@@ -50,7 +50,7 @@
       "asset": "config.js",
       "type": "text/javascript; charset=utf-8",
       "bytes": 4823,
-      "sha256": "e3c3363a10c161f80d193872ee3f172ee48392d2c9328d2f214c7b6c24d6e1ea",
+      "sha256": "2c97db3d7af133356ef5bc67dc5fc1d3690e60d3e0235efd969352d542b11528",
       "source": "src/config.js"
     },
     {
@@ -130,7 +130,7 @@
       "asset": "manifest.webmanifest",
       "type": "application/manifest+json; charset=utf-8",
       "bytes": 571,
-      "sha256": "4158101f5d957b4ad8f9dff48f165de0aae3886b2dbd99d7e928aa379d22462c",
+      "sha256": "4904ff27f535ab1a9f79ae9a5437d59f7fdbbda93b91f073564ca78eb5b155fd",
       "source": "src/manifest.webmanifest"
     },
     {
@@ -185,8 +185,8 @@
       "route": "/releases",
       "asset": "releases.html",
       "type": "text/html; charset=utf-8",
-      "bytes": 15871,
-      "sha256": "7b962ff00cbcdaee7e5aa6e6249dadbc75b0093fc6fde54ce9b60f00fcd840d3",
+      "bytes": 16397,
+      "sha256": "b6311810841951ed0125323f1197725bf096c686bc9e3c2a3973264b0d45a512",
       "source": "src/releases.html"
     },
     {
@@ -217,8 +217,8 @@
       "route": "/sw.js",
       "asset": "sw.js",
       "type": "text/javascript; charset=utf-8",
-      "bytes": 4530,
-      "sha256": "463bcdbb315a2b49146841c0ea3ebad065bdedfd084d801e55858d2dc9e32543",
+      "bytes": 4542,
+      "sha256": "bb5756f9c3e01e5971aeb11d9515479e16aeaf0738661bd370e1cb33adccc9d4",
       "source": "src/sw.js"
     },
     {
@@ -289,10 +289,10 @@
       "route": "/voicepack.js",
       "asset": "voicepack.js",
       "type": "text/javascript; charset=utf-8",
-      "bytes": 46723,
-      "sha256": "9e0d31dd332c35ad8b0a9f00c9c1813ad76fd1cd22232d924eee670709035315",
+      "bytes": 69824,
+      "sha256": "136810e5ed0c46f1c846d323c1bbd0915bbdd619d57d7c8b1b535876530edae9",
       "source": "src/voicepack.js"
     }
   ],
-  "total_bytes": 3105016
+  "total_bytes": 3129583
 }
