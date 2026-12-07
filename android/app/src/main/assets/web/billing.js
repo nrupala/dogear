@@ -16,8 +16,13 @@
  *   service.getDetails([sku])            — prices from Play itself
  *   new PaymentRequest(...).show()       — Play's own buy sheet
  *   service.acknowledge(token, 'onetime')— for the unlock
+ *   service.acknowledge(token, 'recurring')— for the subscription
  *   service.consume(token)               — for tips
- *   service.listPurchases()              — restores the unlock
+ *   service.listPurchases()              — restores the entitlement
+ *     (the unlock OR a subscription purchase — owner's final
+ *     pricing model 2026-11-12: ownership is permanent from the
+ *     first payment either way, so a restored purchase of either
+ *     kind unlocks, and nothing here ever re-locks)
  *
  * Verification seam: after a purchase the client POSTs the
  * purchase token to the worker's /api/verify-purchase endpoint.
@@ -75,6 +80,7 @@
     var service = null;
     var available = false;
     var unlockedNow = readFlag();
+    var flagSource = readSource();
 
     function readFlag() {
       if (!storage) return false;
@@ -83,24 +89,38 @@
         return !!(v && v.unlocked);
       } catch (e) { return false; }
     }
-    function writeFlag() {
+    function readSource() {
+      if (!storage) return null;
+      try {
+        var v = JSON.parse(storage.getItem(UNLOCK_KEY) || 'null');
+        return (v && v.source) || null;
+      } catch (e) { return null; }
+    }
+    function writeFlag(source) {
       if (!storage) return;
       try {
         storage.setItem(UNLOCK_KEY, JSON.stringify({
-          unlocked: true, source: 'play', at: new Date().toISOString(),
+          unlocked: true, source: source || 'play',
+          at: new Date().toISOString(),
         }));
       } catch (e) {}
     }
-    function setUnlocked() {
+    function setUnlocked(source) {
       var was = unlockedNow;
       unlockedNow = true;
-      writeFlag();
+      flagSource = source || 'play';
+      writeFlag(flagSource);
       if (!was) onUnlock();
     }
 
     /* Ask Play what it holds for this user. If the unlock product
-       is among the purchases, the device is unlocked — this is the
-       restore path, and it needs no account: Play remembers. */
+       — or a subscription — is among the purchases, the device is
+       unlocked: this is the restore path, and it needs no account:
+       Play remembers. Ownership is permanent from the first
+       payment (owner's final pricing model, 2026-11-12): an
+       empty list NEVER clears a flag once set — a subscriber
+       whose subscription has lapsed keeps the app, and a flag
+       from either purchase stands for life on this device. */
     function init() {
       return Promise.resolve()
         .then(function () { return getService(); })
@@ -112,10 +132,14 @@
           }
           return service.listPurchases().then(function (purchases) {
             var skus = cfg.SKUS || {};
-            var mine = (purchases || []).some(function (p) {
+            var owns = (purchases || []).some(function (p) {
               return p && p.itemId === skus.unlock;
             });
-            if (mine) setUnlocked();
+            var subscribed = (purchases || []).some(function (p) {
+              return p && p.itemId === skus.subscription;
+            });
+            if (owns) setUnlocked('play');
+            else if (subscribed) setUnlocked('play-sub');
             return { available: true, unlocked: unlockedNow };
           }).catch(function () {
             return { available: true, unlocked: unlockedNow };
@@ -148,7 +172,7 @@
       }).catch(function () { return { sent: false }; });
     }
 
-    /* buy(productId, kind) — kind: 'unlock' | 'tip'.
+    /* buy(productId, kind) — kind: 'unlock' | 'tip' | 'subscription'.
        Resolves { ok, ... } — never rejects for a user cancel. */
     function buy(productId, kind) {
       if (!available || !service) {
@@ -187,10 +211,13 @@
                     ? service.consume(token).catch(function () {})
                     : Promise.resolve())
                 : (typeof service.acknowledge === 'function'
-                    ? service.acknowledge(token, 'onetime').catch(function () {})
+                    ? service.acknowledge(token,
+                        kind === 'subscription' ? 'recurring' : 'onetime')
+                        .catch(function () {})
                     : Promise.resolve());
               return settle.then(function () {
-                if (kind === 'unlock') setUnlocked();
+                if (kind === 'unlock') setUnlocked('play');
+                if (kind === 'subscription') setUnlocked('play-sub');
                 return { ok: true, productId: productId,
                          verification: v.sent ? 'sent' : 'unconfirmed' };
               });
@@ -211,6 +238,9 @@
       init: init,
       buy: buy,
       buyUnlock: function () { return buy((cfg.SKUS || {}).unlock, 'unlock'); },
+      buySubscription: function () {
+        return buy((cfg.SKUS || {}).subscription, 'subscription');
+      },
       buyTip: function (sku) { return buy(sku, 'tip'); },
       getDetails: getDetails,
       isAvailable: function () { return available; },

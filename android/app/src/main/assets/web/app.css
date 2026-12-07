@@ -40,6 +40,11 @@ a{color:var(--accent)}
   font:inherit; font-weight:700; color:#042a28; background:var(--accent);
   border:0; border-radius:999px; padding:.4rem .95rem; cursor:pointer;
 }
+.install-hint{
+  max-width:44rem; margin:.6rem auto 0; padding:.55rem 1rem;
+  color:var(--ink); border:1px solid var(--ring); border-radius:.6rem;
+  font-size:.95rem;
+}
 main{max-width:44rem; margin:0 auto; padding:1.2rem 1rem 2.5rem}
 h1{font-size:2rem; line-height:1.15; margin:.6rem 0 .6rem}
 .lede{font-size:1.1rem; color:var(--ink)}
@@ -102,6 +107,7 @@ h1{font-size:2rem; line-height:1.15; margin:.6rem 0 .6rem}
 .msg{min-height:1.4em; color:var(--accent)}
 .msg.err{color:var(--danger)}
 .fine{color:var(--dim); font-size:.88rem}
+#micState.mic-on{color:var(--accent, #b3541e); font-weight:600}
 .voicefx{margin-top:.6rem}
 .voicefx label{display:block; margin:.45rem 0 .1rem}
 .voicefx input[type="range"]{vertical-align:middle; max-width:55%}
@@ -175,3 +181,17 @@ footer{
 #readView.view-listen .rc-stop{font-size:1.05rem;padding:.8rem 1.1rem}
 #readView.view-listen .rc-seek{width:100%;height:2rem}
 #readView.view-listen .rc-pos{font-size:1.05rem}
+
+/* Diagnostics (Build 16): the recorded state, log and crash boxes. */
+.diagbox {
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: var(--panel, #0d1830);
+  border: 1px solid var(--line, #22345c);
+  border-radius: 10px;
+  padding: 0.75rem 0.9rem;
+  font-size: 0.82rem;
+  line-height: 1.45;
+  max-height: 320px;
+  overflow: auto;
+}

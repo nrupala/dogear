@@ -9,8 +9,12 @@
  * meanings, before any purchase can succeed (see
  * ~/workspace/dogear/LICENSING-BUILD-NOTE.md for the Console setup
  * list). The unlock is a one-time, non-consumable product; the tips
- * are consumable. There is no subscription product, by the owner's
- * standing ruling.
+ * are consumable; the subscription (owner's FINAL pricing
+ * model, 2026-11-12) is a monthly auto-renewing product at
+ * US$24.99 — the same flat number as the one-time unlock.
+ * Ownership is permanent from the first payment either way;
+ * the subscription buys the update stream (updates as they
+ * arrive, while it runs), never continued access.
  *
  * STRIPE_TIP_LINK: provisioned 2026-11-11 on the owner's order —
  * Stripe payment link plink_1UanUREAiA4GKFhARmaEu9kq for the
@@ -26,7 +30,7 @@
   'use strict';
 
   window.DogEarConfig = {
-    APP_VERSION: '1.7.0',
+    APP_VERSION: '1.7.1',
 
     /* The freemium model (owner's ruling, 2026-10-21, price set
        22:54 MDT; allowance retimed by the owner's ruling of
@@ -35,6 +39,7 @@
        unlock, voice pack included. */
     FREE_MINUTES_PER_DAY: 60,
     UNLOCK_PRICE_LABEL: 'US$24.99',
+    SUBSCRIPTION_PRICE_LABEL: 'US$24.99',
 
     /* Content minutes are counted from the text itself: words
        divided by this rate. 160 wpm is ordinary read-aloud pace;
@@ -46,6 +51,7 @@
     PLAY_BILLING_METHOD: 'https://play.google.com/billing',
     SKUS: {
       unlock: 'dogear_unlock',
+      subscription: 'dogear_monthly',
       tips: ['dogear_tip_1', 'dogear_tip_3', 'dogear_tip_5'],
       /* Reserved only. NOT priced, NOT sold, not referenced by
        * billing: the owner's ruling (2026-10-21 22:54 MDT) is that
