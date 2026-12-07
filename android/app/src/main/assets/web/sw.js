@@ -18,8 +18,9 @@
    re-download.
 
    The shell cache name is NOT hand-versioned: build.py replaces
-   the eba76bdab50a placeholder below with a short hash of the
-   built shell assets, so every build self-invalidates the
+   1.7.1 below with package.json's version (so a new
+   version always gets a new cache) and 9e7d0be87156 with a
+   short hash of the built shell assets, so every build self-invalidates the
    previous shell cache and an identical build reproduces the
    identical name. (Hand-versioning stranded installed browsers
    on a stale engine on 2026-11-07: the shell is cache-first, so
@@ -27,15 +28,20 @@
    being served after a fix deployed.) The pack cache name is
    deliberately NOT stamped — voice packs are checksum-managed
    under their own name and must survive shell updates. */
-var CACHE = 'dogear-app-shell-eba76bdab50a';
+var CACHE = 'dogear-app-shell-1.7.1-9e7d0be87156';
 var PACK_CACHE = 'dogear-voicepack-v2';
 var PACK_PREFIX = '/pack/';
 var SHELL = [
   '/',
   '/privacy',
+  '/terms',
+  '/help',
   '/releases',
+  '/licences',
+  '/embed',
   '/app.css',
   '/app.js',
+  '/evidence.js',
   '/config.js',
   '/meter.js',
   '/billing.js',
@@ -46,6 +52,7 @@ var SHELL = [
   '/voicefx.js',
   '/ttspack.js',
   '/speaker.js',
+  '/mediasession.js',
   '/selfmodel.js',
   '/vendor/nacl.min.js',
   '/vendor/mammoth.browser.min.js',

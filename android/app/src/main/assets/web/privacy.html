@@ -9,7 +9,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Privacy — DogEar</title>
-<meta name="description" content="How DogEar handles your documents: they stay on your device. No account, no tracking — the only things that ever leave are a link you ask us to fetch and a request you choose to send.">
+<meta name="description" content="How DogEar handles your documents: they stay on your device. No account, no tracking — the only things that ever leave are a link you ask us to fetch, a request you choose to send, and, if you buy a licence, the licence record described below.">
 <meta name="theme-color" content="#081322">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" type="image/png" href="/icons/icon-192.png">
@@ -23,6 +23,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
   </a>
   <nav>
     <a href="/">The app</a>
+    <a href="/terms">Terms</a>
     <a href="/releases">Release log</a>
   </nav>
 </header>
@@ -40,7 +41,10 @@ SPDX-License-Identifier: AGPL-3.0-or-later
     tools built into the app itself, right here on your device — the file
     is never sent anywhere to be converted. A DogEar licence key, if you
     use one, is likewise checked by the app on this device and kept only
-    here; checking it makes no network call.</p>
+    here; checking it makes no network call. The one call the app does
+    make about a licence is the activation record described under
+    <em>Web purchases and your licence record</em> below — once per
+    device, and premium never depends on it.</p>
   <p>Things are kept <strong>per device and per browser</strong>. A document
     you add here does not appear on your other devices — there is no DogEar
     account to sign in with.</p>
@@ -75,7 +79,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
     so we can answer. Nothing else goes with it: no document, no
     conversation, no reading history. If you never use the form,
     nothing is ever sent, and the app sends nothing on its own —
-    there is no automatic error reporting and no telemetry.</p>
+    there is no automatic error reporting and no usage telemetry.</p>
 
   <h2>Purchases in the Play app</h2>
   <p>In the Google Play app, the one-time unlock and tips are sold by
@@ -86,6 +90,33 @@ SPDX-License-Identifier: AGPL-3.0-or-later
     your documents or reading. Listening is counted on your device
     only (the app keeps a daily total there so the free hour can
     be applied); that count is never sent anywhere.</p>
+
+  <h2>Web purchases and your licence record</h2>
+  <p>On the web, the one-time unlock is sold by us through Stripe. When
+    you buy, Stripe handles your card; we never see its number. When
+    Stripe confirms the payment, we mint your licence key and keep a
+    <strong>licence record</strong> on our server. The record holds:
+    your email address (the one from the purchase), the payment
+    reference, the licence itself (stored encrypted), when it was
+    issued, whether it is active or refunded, and a log of each time
+    the key is shown or resent.</p>
+  <p>When you use the key on a device, the app records the activation
+    against that licence: a scrambled identifier for the device (not
+    the device&rsquo;s own serial or hardware id), the platform, the
+    app version, and when it was first and last activated, with a
+    count. That is how we can tell which devices hold your licence.</p>
+  <p>We keep this record so we can resend your licence if you lose it
+    (ask with your purchase email and we send the same key), prevent
+    abuse such as a refunded licence still being used or one key being
+    shared widely, and help you when something goes wrong. It is a
+    licence record, <strong>not usage telemetry</strong>: it contains
+    nothing about your documents, your reading, or your listening —
+    those never leave your device, and the daily listening count stays
+    on your device exactly as described above. There are still no
+    analytics and no trackers in this app, and the record is never
+    sold or shared. If you want your licence record removed, email us;
+    the licence it belongs to then stops being recoverable and can no
+    longer be checked or resent.</p>
 
   <h2>Two-way voice and the voice models</h2>
   <p>If you unlock DogEar, you can choose to download an optional
@@ -122,16 +153,17 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 
   <h2>What we do not do</h2>
   <p>No accounts. No advertising. No analytics or tracking in this app. No
-    selling or sharing of anything — there is nothing of yours here to
-    share.</p>
+    selling or sharing of anything — the only record of yours we hold is
+    the licence record described above, if you bought a licence, and
+    there is nothing else of yours here to share, except the network
+    voices described above, if you choose one.</p>
 
   <h2>Questions</h2>
   <p>DogEar is a product of 2351485 ALBERTA INC. Reach us at
     <a href="mailto:info@aimlds.org">info@aimlds.org</a>.</p>
 </main>
 <footer>
-  <p>Owned by <a href="https://nrupalakolkar.com" target="_blank" rel="noopener">Nrupal Akolkar</a> ·
-    Built with <a href="https://muse.ai/join" target="_blank" rel="noopener">Muse by Meta</a>.</p>
+  <p>Owned by 2351485 ALBERTA INC.</p>
 </footer>
 </body>
 </html>

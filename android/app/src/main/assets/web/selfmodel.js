@@ -131,7 +131,6 @@
   function priceLabel(ctx) {
     return cfgOf(ctx).UNLOCK_PRICE_LABEL || 'US$24.99';
   }
-
   function identity(ctx) {
     return 'I am DogEar. I read your documents aloud — ' +
       'articles, notes, books and files — in your device\u2019s ' +
@@ -214,7 +213,8 @@
         'daily minutes no longer apply to you. For anyone ' +
         'on the free plan: every day includes ' + free +
         ' minutes of listening free, and the unlock is one ' +
-        'payment of ' + price + ' — never a subscription.';
+        'payment of ' + price + '. The app itself is yours ' +
+        'for life.';
     }
     return 'Every day includes ' + free + ' minutes of ' +
       'listening free — one hour. Listening is counted by ' +
@@ -223,8 +223,8 @@
       'always be finished. One payment of ' + price +
       ' unlocks DogEar for good: unlimited listening, the ' +
       'PDF, EPUB, Word and HTML formats, and two-way voice ' +
-      'with the model shelf included. There is no ' +
-      'subscription, and there never will be.';
+      'with the model shelf included. One payment — there ' +
+      'is no subscription — and the app is yours for life.';
   }
 
   function limits(ctx) {
