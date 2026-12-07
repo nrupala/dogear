@@ -55,6 +55,33 @@
  * exactly the shipped path. Kokoro has NO pitch parameter —
  * engine.speak takes speed only — so pitch is never applied
  * or promised here.
+ *
+ * Background playback (the minimized-browser fix): a mobile OS
+ * does not treat WebAudio output as a media stream, so a
+ * locked or minimized browser suspends it. When the app
+ * supplies a mediaFactory, each rendered chunk ALSO has a
+ * media-element path: the samples are encoded to a WAV blob
+ * and played through an HTMLAudioElement, which the OS does
+ * recognise as media playback — paired with the Media Session
+ * registration (mediasession.js), that is what carries the
+ * pack voice through a lock screen. Two elements work as a
+ * pair: the speech element carries the chunk, and a looping
+ * one-second SILENT anchor element — started synchronously
+ * inside speak(), which the reader calls inside the user's
+ * tap — holds the page's media presence across the synthesis
+ * gap between chunks, so the OS never sees the stream stop.
+ * The anchor parks itself a grace period after the last chunk
+ * ends, and dies at once on cancel().
+ *
+ * The trade-off, stated plainly: the media element cannot run
+ * the WebAudio effects chain. A chunk whose staged effects
+ * are non-neutral (warmth on, or a volume boost above 1)
+ * keeps the WebAudio path — foreground behaviour exactly as
+ * shipped, background survival NOT guaranteed for that chunk.
+ * At the neutral settings most listening uses, the chunk
+ * takes the media element and survives the background. If the
+ * element itself refuses to play, the chunk falls back to
+ * WebAudio rather than be lost.
  */
 (function () {
   'use strict';
@@ -111,6 +138,17 @@
    *   fxProvider:      () -> { volume: 0..2, warmth: 0..1 } | null
    *                    (the listener's voice effects; the app
    *                    passes voicefx.js's live settings)
+   *   mediaFactory:    () -> HTMLAudioElement-like (the app
+   *                    passes document.createElement('audio');
+   *                    absent = the WebAudio path only, which
+   *                    is the behaviour every existing test
+   *                    pins — the media path is opt-in so no
+   *                    host without real elements flips into it)
+   *   urlApi:          { createObjectURL, revokeObjectURL }
+   *                    (default: window.URL; tests inject)
+   *   blobCtor:        Blob constructor (default: window.Blob)
+   *   anchorGraceMs:   how long the silent anchor outlives the
+   *                    last chunk before parking (default 8000)
    *   origin:          base origin (default: location.origin)   */
   function create(opts) {
     opts = opts || {};
@@ -128,6 +166,14 @@
     var voicePack = opts.voicePack || null;
     var fxProvider = (typeof opts.fxProvider === 'function')
       ? opts.fxProvider : null;
+    var mediaFactory = (typeof opts.mediaFactory === 'function')
+      ? opts.mediaFactory : null;
+    var urlApi = opts.urlApi ||
+      (typeof window !== 'undefined' ? window.URL : null);
+    var BlobCtor = opts.blobCtor ||
+      (typeof window !== 'undefined' ? window.Blob : null);
+    var ANCHOR_GRACE_MS = (typeof opts.anchorGraceMs === 'number' &&
+      opts.anchorGraceMs > 0) ? opts.anchorGraceMs : 8000;
 
     /* The listener's voice effects, read fresh at every
        utterance (a settings change applies to the NEXT
@@ -169,7 +215,8 @@
     var enginePromise = null;
     var audioCtx = null;
     var epoch = 0;
-    var current = null; // {src, utterance}
+    var current = null; // {kind:'wa', src, utterance} |
+                        // {kind:'media', src:null, utterance, url}
     var isSpeaking = false;
     var isPaused = false;
 
@@ -202,11 +249,307 @@
 
     function stopCurrent() {
       if (current) {
-        try { current.src.onended = null; current.src.stop(); } catch (e) {}
+        if (current.kind === 'media') {
+          if (speechEl) {
+            try {
+              speechEl.onended = null;
+              speechEl.onerror = null;
+              speechEl.pause();
+              speechEl.removeAttribute('src');
+              if (speechEl.load) speechEl.load();
+            } catch (e) {}
+          }
+          if (current.url && urlApi) {
+            try { urlApi.revokeObjectURL(current.url); } catch (e) {}
+          }
+        } else if (current.src) {
+          try { current.src.onended = null; current.src.stop(); } catch (e) {}
+        }
         current = null;
       }
       isSpeaking = false;
       isPaused = false;
+    }
+
+    /* ---- the media-element path (background playback) ----
+       speechEl carries the chunk; anchorEl is the looping
+       silent anchor that holds the page's media presence
+       across synthesis gaps. Both are created lazily through
+       the injected factory. */
+
+    var speechEl = null;
+    var anchorEl = null;
+    var anchorUrl = null;
+    var anchorTimer = null;
+
+    function encodeWav(samples, sampleRate) {
+      var n = samples.length;
+      var buf = new ArrayBuffer(44 + n * 2);
+      var v = new DataView(buf);
+      function wstr(off, s) {
+        for (var i = 0; i < s.length; i++) v.setUint8(off + i, s.charCodeAt(i));
+      }
+      wstr(0, 'RIFF');
+      v.setUint32(4, 36 + n * 2, true);
+      wstr(8, 'WAVE');
+      wstr(12, 'fmt ');
+      v.setUint32(16, 16, true);
+      v.setUint16(20, 1, true);          // PCM
+      v.setUint16(22, 1, true);          // mono
+      v.setUint32(24, sampleRate, true);
+      v.setUint32(28, sampleRate * 2, true);
+      v.setUint16(32, 2, true);
+      v.setUint16(34, 16, true);
+      wstr(36, 'data');
+      v.setUint32(40, n * 2, true);
+      for (var i = 0; i < n; i++) {
+        var s = Math.max(-1, Math.min(1, samples[i]));
+        v.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
+      }
+      return buf;
+    }
+
+    function ensureMedia() {
+      if (!mediaFactory) return false;
+      if (!speechEl) {
+        try { speechEl = mediaFactory(); } catch (e) { return false; }
+      }
+      if (!anchorEl) {
+        try { anchorEl = mediaFactory(); } catch (e) { anchorEl = null; }
+      }
+      return !!speechEl;
+    }
+
+    function silenceUrl() {
+      if (anchorUrl) return anchorUrl;
+      if (!BlobCtor || !urlApi) return null;
+      try {
+        anchorUrl = urlApi.createObjectURL(new BlobCtor(
+          [encodeWav(new Float32Array(8000), 8000)], { type: 'audio/wav' }));
+      } catch (e) { return null; }
+      return anchorUrl;
+    }
+
+    function disarmAnchorTimer() {
+      if (anchorTimer !== null) {
+        try { clearTimeout(anchorTimer); } catch (e) {}
+        anchorTimer = null;
+      }
+    }
+
+    /* Started synchronously at the head of speak() — which the
+       reader calls inside the user's tap — so the first play()
+       rides the user gesture, and the anchor is already up
+       before the first chunk's synthesis begins. */
+    function startAnchor() {
+      if (!mediaFactory) return;
+      disarmAnchorTimer();
+      if (!ensureMedia() || !anchorEl) return;
+      var url = silenceUrl();
+      if (!url) return;
+      try {
+        anchorEl.loop = true;
+        if (anchorEl.src !== url) anchorEl.src = url;
+        var p = anchorEl.play();
+        if (p && p.catch) p.catch(function () {});
+      } catch (e) {}
+    }
+
+    function stopAnchor() {
+      disarmAnchorTimer();
+      if (anchorEl) { try { anchorEl.pause(); } catch (e) {} }
+    }
+
+    /* A chunk ended: the next speak() normally lands within
+       milliseconds (the reader advances synchronously on
+       onend), so the anchor simply keeps looping. If no next
+       chunk comes — the book is finished, the session is over
+       — the grace timer parks the anchor instead of holding
+       the OS media presence forever. */
+    function armAnchorTimer() {
+      if (!mediaFactory) return;
+      disarmAnchorTimer();
+      try {
+        anchorTimer = setTimeout(function () {
+          anchorTimer = null;
+          if (!isSpeaking && !isPaused) stopAnchor();
+        }, ANCHOR_GRACE_MS);
+      } catch (e) { anchorTimer = null; }
+    }
+
+    /* THE terminal-error choke point: every path that ends a
+       session by reporting an utterance error reports it
+       through here, so the report and the anchor's park are
+       one act. An error reported any other way can strand
+       the silent anchor — on a hidden page the reader stops
+       on these very errors WITHOUT a cancel, no chunk ever
+       plays or ends, and nothing else parks the anchor: it
+       would loop against a dead session, holding the OS
+       media presence indefinitely. A speak() that follows
+       inside the grace window disarms the timer again via
+       startAnchor(). */
+    function failUtterance(u, ev) {
+      if (u.onerror) u.onerror(ev);
+      armAnchorTimer();
+    }
+
+    /* The shipped WebAudio playback: buffer source through
+       the effects chain (see the header). Used for chunks
+       whose staged effects are non-neutral, and as the
+       fallback when a media element refuses a chunk. */
+    function playViaWebAudio(u, audio, my) {
+      var ac = ctx();
+      var buffer = ac.createBuffer(1, audio.samples.length, audio.sampleRate);
+      buffer.getChannelData(0).set(audio.samples);
+      var src = ac.createBufferSource();
+      src.buffer = buffer;
+      /* Voice-effects chain (see the header): neutral
+         settings take the shipped direct path; otherwise
+         source → warmth shelf → gain → soft limiter
+         (only when the staged gain exceeds unity) →
+         destination. Each node is used only when the
+         context can build it. */
+      var fx = fxSettings();
+      var gainVal = stageGain(u, fx);
+      var shelfDb = fx ? fx.warmth * 6 : 0;
+      if (gainVal === 1 && shelfDb === 0) {
+        src.connect(ac.destination);
+      } else {
+        var last = src;
+        if (shelfDb !== 0 && ac.createBiquadFilter) {
+          var shelf = ac.createBiquadFilter();
+          shelf.type = 'lowshelf';
+          shelf.frequency.value = 220;
+          shelf.gain.value = shelfDb;
+          last.connect(shelf);
+          last = shelf;
+        }
+        if (ac.createGain) {
+          var gain = ac.createGain();
+          gain.gain.value = gainVal;
+          last.connect(gain);
+          last = gain;
+        }
+        if (gainVal > 1 && ac.createDynamicsCompressor) {
+          var comp = ac.createDynamicsCompressor();
+          comp.threshold.value = -6;
+          comp.knee.value = 6;
+          comp.ratio.value = 12;
+          comp.attack.value = 0.002;
+          comp.release.value = 0.2;
+          last.connect(comp);
+          last = comp;
+        }
+        last.connect(ac.destination);
+      }
+      current = { kind: 'wa', src: src, utterance: u };
+      src.onended = function () {
+        if (my !== epoch) return;
+        current = null;
+        isSpeaking = false;
+        isPaused = false;
+        /* Whichever path spoke the last chunk, the anchor's
+           park timer arms the same way — a session ending on
+           a WebAudio chunk must not leave the silent anchor
+           holding the OS media presence forever. */
+        armAnchorTimer();
+        if (u.onend) u.onend({});
+      };
+      src.start();
+      /* Paused while this chunk was synthesizing: begin
+         suspended, as pause() found nothing to suspend. The
+         anchor pauses too, mirroring the media path — a
+         still-looping anchor would keep the OS session
+         "playing" against a paused reader. */
+      if (isPaused) {
+        try { ac.suspend(); } catch (e) {}
+        if (anchorEl) { try { anchorEl.pause(); } catch (e) {} }
+      }
+    }
+
+    /* One rendered chunk through the speech element. Returns
+       false only when the chunk could not be handed to the
+       element at all (element or blob/URL construction
+       failed) — the caller then speaks it through WebAudio
+       instead. A play() refusal arrives asynchronously and
+       falls back the same way, so a chunk is never lost to
+       the element. */
+    function playViaMedia(u, audio, gainVal, my) {
+      if (!ensureMedia() || !BlobCtor || !urlApi) return false;
+      var url;
+      try {
+        url = urlApi.createObjectURL(new BlobCtor(
+          [encodeWav(audio.samples, audio.sampleRate)],
+          { type: 'audio/wav' }));
+      } catch (e) { return false; }
+      var el = speechEl;
+      /* One chunk, one outcome: whichever of the element's
+         end / error / play()-refusal settles the chunk first
+         wins, and the others stand down. Without the flag, an
+         element error reported through onerror could be
+         followed by the pending play() rejection speaking the
+         same chunk through the fallback — an error AND the
+         words, for one chunk. */
+      var settled = false;
+      function fallback() {
+        if (settled) return;
+        settled = true;
+        stopCurrent();
+        isSpeaking = true; // stopCurrent cleared it; the chunk lives on
+        try { playViaWebAudio(u, audio, my); } catch (e) {
+          isSpeaking = false;
+          current = null;
+          failUtterance(u, { error: 'playback failed' });
+        }
+      }
+      current = { kind: 'media', src: null, utterance: u, url: url };
+      el.onended = function () {
+        if (my !== epoch) return;
+        if (settled) return;
+        settled = true;
+        current = null;
+        isSpeaking = false;
+        isPaused = false;
+        try { urlApi.revokeObjectURL(url); } catch (e) {}
+        armAnchorTimer();
+        if (u.onend) u.onend({});
+      };
+      el.onerror = function () {
+        if (my !== epoch) return;
+        if (settled) return;
+        settled = true;
+        current = null;
+        isSpeaking = false;
+        isPaused = false;
+        try { urlApi.revokeObjectURL(url); } catch (e) {}
+        failUtterance(u, { error: 'media playback failed' });
+      };
+      try { el.volume = Math.min(1, Math.max(0, gainVal)); } catch (e) {}
+      el.src = url;
+      var p = null;
+      var threw = false;
+      try { p = el.play(); } catch (e) { threw = true; }
+      if (threw) { fallback(); return true; }
+      if (p && p.catch) {
+        p.catch(function () {
+          /* A rejection while paused is our own pause()
+             interrupting play() — the element keeps the
+             chunk and resume() replays it; not a refusal. */
+          if (my !== epoch || isPaused) return;
+          /* The element refused this chunk (the user
+             activation did not reach it, a browser quirk):
+             speak the SAME rendered audio through WebAudio
+             rather than lose the words. */
+          fallback();
+        });
+      }
+      /* Paused while this chunk was synthesizing: begin
+         paused, as pause() found no element to pause. */
+      if (isPaused) {
+        try { el.pause(); } catch (e) {}
+        if (anchorEl) { try { anchorEl.pause(); } catch (e) {} }
+      }
+      return true;
     }
 
     var transport = {
@@ -228,6 +571,12 @@
         if (!u) return;
         var my = ++epoch;
         stopCurrent();
+        /* The anchor goes up FIRST, synchronously — the
+           reader calls speak() inside the user's tap, so this
+           play() rides the gesture, and the media presence is
+           established before synthesis of the first chunk even
+           begins. */
+        startAnchor();
         isSpeaking = true;
         var voiceId = (u.voice && voiceIdFromUri(u.voice.voiceURI)) || 'af_heart';
         var speed = Math.min(2, Math.max(0.5, u.rate || 1));
@@ -240,94 +589,89 @@
           .then(function (engine) { return engine.speak(u.text, voiceId, speed); })
           .then(function (audio) {
             if (my !== epoch) return; // cancelled while synthesizing
-            var ac = ctx();
-            var buffer = ac.createBuffer(1, audio.samples.length, audio.sampleRate);
-            buffer.getChannelData(0).set(audio.samples);
-            var src = ac.createBufferSource();
-            src.buffer = buffer;
-            /* Voice-effects chain (see the header): neutral
-               settings take the shipped direct path; otherwise
-               source → warmth shelf → gain → soft limiter
-               (only when the staged gain exceeds unity) →
-               destination. Each node is used only when the
-               context can build it. */
+            /* Path choice per chunk (see the header): the
+               media element when the staged effects are
+               neutral — warmth off and gain at or below
+               unity, which the element's own volume carries —
+               WebAudio otherwise, and WebAudio again if the
+               element cannot take the chunk. */
             var fx = fxSettings();
             var gainVal = stageGain(u, fx);
             var shelfDb = fx ? fx.warmth * 6 : 0;
-            if (gainVal === 1 && shelfDb === 0) {
-              src.connect(ac.destination);
-            } else {
-              var last = src;
-              if (shelfDb !== 0 && ac.createBiquadFilter) {
-                var shelf = ac.createBiquadFilter();
-                shelf.type = 'lowshelf';
-                shelf.frequency.value = 220;
-                shelf.gain.value = shelfDb;
-                last.connect(shelf);
-                last = shelf;
-              }
-              if (ac.createGain) {
-                var gain = ac.createGain();
-                gain.gain.value = gainVal;
-                last.connect(gain);
-                last = gain;
-              }
-              if (gainVal > 1 && ac.createDynamicsCompressor) {
-                var comp = ac.createDynamicsCompressor();
-                comp.threshold.value = -6;
-                comp.knee.value = 6;
-                comp.ratio.value = 12;
-                comp.attack.value = 0.002;
-                comp.release.value = 0.2;
-                last.connect(comp);
-                last = comp;
-              }
-              last.connect(ac.destination);
+            if (mediaFactory && shelfDb === 0 && gainVal <= 1 &&
+                playViaMedia(u, audio, gainVal, my)) {
+              return;
             }
-            current = { src: src, utterance: u };
-            src.onended = function () {
-              if (my !== epoch) return;
-              current = null;
-              isSpeaking = false;
-              isPaused = false;
-              if (u.onend) u.onend({});
-            };
-            src.start();
+            playViaWebAudio(u, audio, my);
           })
           .catch(function (err) {
             if (my !== epoch) return;
             isSpeaking = false;
             current = null;
-            if (u.onerror) {
-              var ev = { error: String((err && err.message) || err) };
-              // Ladder exhaustion (the Kokoro driver walked its
-              // whole recovery ladder — fresh session, then
-              // halved splits to the floor — and the chunk still
-              // failed) is marked on the error event, so the
-              // reader can surface its skipped-part notice for
-              // exactly this failure and no other.
-              if (err && err.ladderExhausted) ev.ladderExhausted = true;
-              u.onerror(ev);
-            }
+            /* No chunk will play, so no onended will ever arm
+               the park timer — yet the anchor is up (it started
+               synchronously above). The report therefore goes
+               through failUtterance, which arms the timer as
+               it reports; a speak() that follows inside the
+               grace window disarms it again. */
+            var ev = { error: String((err && err.message) || err) };
+            // Ladder exhaustion (the Kokoro driver walked its
+            // whole recovery ladder — fresh session, then
+            // halved splits to the floor — and the chunk still
+            // failed) is marked on the error event, so the
+            // reader can surface its skipped-part notice for
+            // exactly this failure and no other.
+            if (err && err.ladderExhausted) ev.ladderExhausted = true;
+            failUtterance(u, ev);
           });
       },
 
       cancel: function () {
         epoch += 1;
         stopCurrent();
+        /* A cancel ends the speaking session (the reader's
+           stop, a superseding job): the anchor dies with it,
+           it does not linger as a silent stream. */
+        stopAnchor();
       },
 
       pause: function () {
-        if (audioCtx && isSpeaking && !isPaused) {
-          isPaused = true;
+        if (!isSpeaking || isPaused) return;
+        /* The flag lands even when synthesis is still in
+           flight (no current chunk yet): the playback
+           starters check it and begin paused, rather than
+           speaking into a reader that has already paused. */
+        isPaused = true;
+        if (current && current.kind === 'media') {
+          /* Both elements pause together: a still-looping
+             anchor would keep the OS session "playing"
+             against a paused reader. */
+          if (speechEl) { try { speechEl.pause(); } catch (e) {} }
+          if (anchorEl) { try { anchorEl.pause(); } catch (e) {} }
+          if (current.utterance.onpause) current.utterance.onpause({});
+        } else if (audioCtx) {
           audioCtx.suspend();
+          /* The anchor pauses with a WebAudio chunk too —
+             same rule as the media branch above. */
+          if (anchorEl) { try { anchorEl.pause(); } catch (e) {} }
           if (current && current.utterance.onpause) current.utterance.onpause({});
         }
       },
 
       resume: function () {
-        if (audioCtx && isPaused) {
-          isPaused = false;
+        if (!isPaused) return;
+        isPaused = false;
+        if (current && current.kind === 'media') {
+          startAnchor();
+          if (speechEl) {
+            try {
+              var p = speechEl.play();
+              if (p && p.catch) p.catch(function () {});
+            } catch (e) {}
+          }
+          if (current.utterance.onresume) current.utterance.onresume({});
+        } else if (audioCtx) {
+          startAnchor();
           audioCtx.resume();
           if (current && current.utterance.onresume) current.utterance.onresume({});
         }
